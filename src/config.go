@@ -205,6 +205,43 @@ const (
 	maxUpstreamWeight     = 10000
 )
 
+// defaultRoutingRules 返回新节点首次启动时的种子路由规则。
+// 规则按「首个命中生效」排列：国内域名直连优先 → 开发/镜像站点强制代理
+// → 海外域名代理优先 → 兜底直连优先。
+func defaultRoutingRules() []proxy.RouteRule {
+	return []proxy.RouteRule{
+		{Type: "geosite", Values: []string{"CN"}, Action: "direct_first"},
+		{
+			Type: "ip_cidr",
+			Values: []string{
+				"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+				"100.64.0.0/10", "fc00::/7", "fe80::/10",
+			},
+			Action: "direct",
+		},
+		{Type: "domain_suffix", Values: []string{"docker.io"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"docker.com"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"ghcr.io"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"gcr.io"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"registry.k8s.io"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"quay.io"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"mcr.microsoft.com"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"nvcr.io"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"maven.org"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"plugins.gradle.org"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"npmjs.org"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"pypi.org"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"pythonhosted.org"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"golang.org"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"crates.io"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"github.com"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"githubusercontent.com"}, Action: "proxy"},
+		{Type: "domain_suffix", Values: []string{"githubassets.com"}, Action: "proxy"},
+		{Type: "geosite", Values: []string{"GEOLOCATION-!CN"}, Action: "proxy_first"},
+		{Type: "match", Action: "direct_first"},
+	}
+}
+
 func defaultConfig() *Config {
 	return &Config{
 		Listen:    "127.0.0.1:8891",
@@ -1174,6 +1211,9 @@ func isSupportedUpstreamScheme(scheme string) bool {
 // 便于容器显式监听所有接口，不影响已有配置，也不改变原生运行的安全默认值。
 func DefaultConfigYAML(generateToken bool) (string, error) {
 	cfg := defaultConfig()
+	// 种子规则只写入首次生成的配置；已有配置加载时 defaultConfig 不含规则，
+	// 避免升级后悄悄改变既有节点的路由行为。
+	cfg.Routing.Rules = defaultRoutingRules()
 	cfg.Management = "127.0.0.1:8890"
 	if listen := strings.TrimSpace(os.Getenv("YIGATE_DEFAULT_LISTEN")); listen != "" {
 		cfg.Listen = listen

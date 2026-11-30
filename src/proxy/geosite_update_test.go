@@ -31,6 +31,47 @@ func TestGeoSiteUpdaterUpdateOnce(t *testing.T) {
 	}
 }
 
+func TestGeoSiteUpdaterEnsureFileAvailable(t *testing.T) {
+	data := make([]byte, 2048)
+	for i := range data {
+		data[i] = byte(i % 256)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(data)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "geosite.dat")
+	updater := NewGeoSiteUpdater(GeoSiteConfig{Path: path, UpdateURL: server.URL}, nil)
+	if updater.EnsureFileAvailable(context.Background()) {
+		t.Fatal("auto_update disabled: should not download")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("auto_update disabled: file should remain absent")
+	}
+
+	updater = NewGeoSiteUpdater(GeoSiteConfig{Path: path, UpdateURL: server.URL, AutoUpdate: true}, nil)
+	if !updater.EnsureFileAvailable(context.Background()) {
+		t.Fatal("EnsureFileAvailable should download and report ready")
+	}
+	if !updater.IsFileAvailable() {
+		t.Fatal("file should be available after EnsureFileAvailable")
+	}
+	// 文件已就绪时重复调用不应再次下载。
+	calls := 0
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Write(data)
+	})
+	if !updater.EnsureFileAvailable(context.Background()) {
+		t.Fatal("EnsureFileAvailable should stay ready")
+	}
+	if calls != 0 {
+		t.Fatalf("unexpected repeat download: %d", calls)
+	}
+}
+
 func TestGeoSiteUpdaterSyncRecordsVersionAndUsesConditionalRequest(t *testing.T) {
 	data := make([]byte, 4096)
 	for i := range data {

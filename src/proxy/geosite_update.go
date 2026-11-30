@@ -117,6 +117,24 @@ func (u *GeoSiteUpdater) UpdateOnce() error {
 	return err
 }
 
+// EnsureFileAvailable 在启动时同步尝试补齐缺失的数据文件，供调用方在构建
+// Router 之前使用。返回 true 表示文件已就绪；auto_update 关闭、无 URL、
+// 下载失败或超出每日限额时返回 false，由调用方决定是否启用周期性恢复。
+func (u *GeoSiteUpdater) EnsureFileAvailable(ctx context.Context) bool {
+	if u == nil || u.IsFileAvailable() {
+		return u != nil && u.IsFileAvailable()
+	}
+	if !u.cfg.AutoUpdate || !u.canDownloadToday() {
+		return false
+	}
+	u.recordDownload()
+	if _, err := u.Sync(ctx); err != nil {
+		Logger().Warnw("geosite dat startup download failed", "error", err)
+		return u.IsFileAvailable()
+	}
+	return u.IsFileAvailable()
+}
+
 // Sync 从 update_url 拉取 GeoSite 数据，返回内容是否发生变化。
 // 支持 If-None-Match 条件请求与 Bearer 令牌，便于下游从其他节点只读同步；
 // 内容未变化时返回 304 且不重写文件，避免触发不必要的路由重载。

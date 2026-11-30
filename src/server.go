@@ -233,18 +233,25 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 	updater := proxy.NewGeoSiteUpdater(cfg.Routing.GeoSite, mgr)
 	if initialLoad && proxy.HasGeoSiteRules(cfg.Routing.Rules) && cfg.Routing.GeoSite.Path != "" {
 		if !updater.IsFileAvailable() {
-			proxy.Logger().Warnw("geosite dat not found or invalid, geosite rules disabled; will retry periodically",
-				"path", cfg.Routing.GeoSite.Path)
-			updater.StartMissingFileRecovery(func() {
-				loaded, err := LoadConfigForReload(s.cfgPath, s.Config())
-				if err != nil {
-					proxy.Logger().Warnw("load config after geosite recovery failed", "error", err)
-					return
-				}
-				if err := s.applyConfig(loaded, false); err != nil {
-					proxy.Logger().Warnw("reload config after geosite recovery failed", "error", err)
-				}
-			})
+			// 首启时同步补齐一次，避免 geosite 规则在恢复循环的首次 tick 之前
+			// （默认 30 分钟）完全失效。带超时以免阻塞监听启动过久。
+			downloadCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ready := updater.EnsureFileAvailable(downloadCtx)
+			cancel()
+			if !ready {
+				proxy.Logger().Warnw("geosite dat not found or invalid, geosite rules disabled; will retry periodically",
+					"path", cfg.Routing.GeoSite.Path)
+				updater.StartMissingFileRecovery(func() {
+					loaded, err := LoadConfigForReload(s.cfgPath, s.Config())
+					if err != nil {
+						proxy.Logger().Warnw("load config after geosite recovery failed", "error", err)
+						return
+					}
+					if err := s.applyConfig(loaded, false); err != nil {
+						proxy.Logger().Warnw("reload config after geosite recovery failed", "error", err)
+					}
+				})
+			}
 		}
 	}
 	policy, err := proxy.NewDestinationPolicy(cfg.DestinationPolicy)

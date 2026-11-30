@@ -1217,3 +1217,41 @@ func TestDefaultConfigYAMLListenOverrides(t *testing.T) {
 		t.Fatal("public generated management listener must have an auth token")
 	}
 }
+
+func TestDefaultConfigYAMLIncludesSeedRules(t *testing.T) {
+	content, err := DefaultConfigYAML(false)
+	if err != nil {
+		t.Fatalf("DefaultConfigYAML: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	rules := cfg.Routing.Rules
+	if len(rules) != len(defaultRoutingRules()) {
+		t.Fatalf("seed rules = %d, want %d", len(rules), len(defaultRoutingRules()))
+	}
+	if rules[0].Type != "geosite" || rules[0].Action != "direct_first" {
+		t.Fatalf("first seed rule = %+v, want geosite/direct_first", rules[0])
+	}
+	if rules[len(rules)-1].Type != "match" {
+		t.Fatalf("last seed rule = %+v, want match", rules[len(rules)-1])
+	}
+
+	// 未写 rules 的既有配置不应继承种子规则。
+	legacy := filepath.Join(t.TempDir(), "legacy.yml")
+	if err := os.WriteFile(legacy, []byte("listen: 127.0.0.1:0\nrouting:\n  final: proxy\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadConfig(legacy)
+	if err != nil {
+		t.Fatalf("LoadConfig legacy: %v", err)
+	}
+	if len(loaded.Routing.Rules) != 0 {
+		t.Fatalf("legacy config inherited %d seed rules", len(loaded.Routing.Rules))
+	}
+}
