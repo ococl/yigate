@@ -24,10 +24,10 @@ func TestDestinationPolicyDenyWinsOverAllowPorts(t *testing.T) {
 		}
 	}
 	denied := []string{
-		"evil.com:443",     // deny_domains 不能被 allow_ports 覆盖
-		"good.com:80",      // 端口不在白名单
-		"8.8.8.8:443",      // 地址不在白名单
-		"127.0.0.1:443",    // 受保护地址
+		"evil.com:443",        // deny_domains 不能被 allow_ports 覆盖
+		"good.com:80",         // 端口不在白名单
+		"8.8.8.8:443",         // 地址不在白名单
+		"127.0.0.1:443",       // 受保护地址
 		"169.254.169.254:443", // 云元数据
 	}
 	for _, target := range denied {
@@ -96,9 +96,9 @@ func TestDestinationPolicyBlocksTransitionAndReservedRanges(t *testing.T) {
 		"198.18.0.1:80",
 		"240.0.0.1:80",
 		"[2002:7f00:1::]:80",   // 6to4
-		"[2001::7f00:1]:80",     // Teredo
+		"[2001::7f00:1]:80",    // Teredo
 		"[64:ff9b::7f00:1]:80", // NAT64
-		"[2001:db8::1]:80",      // 文档地址
+		"[2001:db8::1]:80",     // 文档地址
 	} {
 		if err := p.CheckTarget(target); err == nil {
 			t.Fatalf("protected range %q should be denied", target)

@@ -39,15 +39,15 @@ type DestinationPolicyConfig struct {
 
 // DestinationPolicy 是编译后的目标访问策略。
 type DestinationPolicy struct {
-	protectPrivate       bool
-	defaultAction        string
+	protectPrivate        bool
+	defaultAction         string
 	resolveBeforeUpstream bool
-	denyCIDRs            []*net.IPNet
-	allowCIDRs           []*net.IPNet
-	denyDomains          []string
-	allowDomains         []string
-	denyPorts            map[int]struct{}
-	allowPorts           map[int]struct{}
+	denyCIDRs             []*net.IPNet
+	allowCIDRs            []*net.IPNet
+	denyDomains           []string
+	allowDomains          []string
+	denyPorts             map[int]struct{}
+	allowPorts            map[int]struct{}
 }
 
 // protectedRanges 是无论配置如何都默认拒绝的地址段。
