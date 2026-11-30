@@ -100,6 +100,7 @@ CNB 的各条流水线通过 `scripts/check-release-gates.sh`、`scripts/check-r
 | 前端 `type-check` / `npm audit` / `vitest` | 是 | 是 | 是 |
 | Playwright E2E | 否 | 否（仅本地 `make web-e2e`） | 否（仅本地 `make web-e2e`） |
 | 发布门禁（版本/工作区/tag） | 否 | 是 | 是 |
+| 内联脚本可移植性（`scripts/check-ci-script-portability.sh`） | 是 | 是 | 是 |
 | 配置安全 / 平台清单 / SBOM | 前两者 | 前两者 | 全量 |
 | 镜像可复用性 + 启动冒烟 | — | 是 | 是 |
 | 同步到 GitHub 镜像 | 否 | 仅代码 | 代码 + 标签 + Release + 附件 |
@@ -122,6 +123,20 @@ CNB 的各条流水线通过 `scripts/check-release-gates.sh`、`scripts/check-r
 镜像的 OCI 标签（`org.opencontainers.image.*`）由 `docker build --build-arg` 注入；
 `Dockerfile` 里的 `ARG` 默认值是 `dev`/`unknown`，不传会导致标签与镜像内二进制版本
 不一致。新增发布任务时不要漏掉这三个 build-arg。
+
+### 内联 `script` 只能写 POSIX sh
+
+`.cnb.yml` 里的内联 `script` 由 `/bin/sh` 执行，在 runner 上是 **dash**，不是 bash。
+bash 专有语法在这里不是"行为差异"而是**语法错误**：整段脚本立即退出，报错只有
+`sh: N: Syntax error: "(" unexpected`，看起来像是某条门禁"没跑"。
+
+`v0.8.0-beta4` 的正式发布就栽在这上面——`ship/docker` 里的 `BUILD_ARGS=(...)` 让
+`docker build`、镜像冒烟与 `docker push` 全部没有执行，Release 建在了没有镜像的状态。
+
+- 需要 bash 能力时，把逻辑写进 `scripts/*.sh`（首行 `set -euo pipefail`），
+  用 `script: bash scripts/xxx.sh` 调用。
+- 传多个参数用 `set -- a b c` 加 `"$@"`，不要用数组。
+- `scripts/check-ci-script-portability.sh` 会在 PR / Beta / 正式版门禁中拦住同类写法。
 
 ## PR 流程
 

@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+## [0.8.0-beta5] - 2026-11-30
+
+### Fixed
+
+- 正式发布流水线在 `ship/docker` 阶段直接退出：内联 `script` 由 `/bin/sh`（runner 上是
+  dash）执行，`BUILD_ARGS=(...)` 的 bash 数组语法在 dash 下是**语法错误**，整段脚本
+  立刻以 `sh: 5: Syntax error: "(" unexpected` 结束。`check-image-source.sh` 已经通过，
+  但后面的 `docker build`、镜像冒烟与 `docker push` 一条都没执行，release 没有镜像。
+  改用 `set --` 位置参数传 build-arg，预发布/正式两条分支都复用同一份参数。
+
+### Added
+
+- 新增 `scripts/check-ci-script-portability.sh`，扫描 `.cnb.yml` 的全部内联 `script`，
+  出现 bash 专有语法（数组、`[[ ]]`、`(( ))`、`local`/`declare`/`source`、`pipefail`、
+  here-string、进程替换、`$'...'`、`${var/...}`）即失败。已接入 PR `lint`、
+  Beta 与正式版 `gates` 阶段——这类错误只在发布那一刻才暴露，代价是整次构建。
+
 ## [0.8.0-beta4] - 2026-11-30
 
 ### Fixed
