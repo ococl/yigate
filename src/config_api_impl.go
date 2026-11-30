@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,66 +218,11 @@ func withResolvedPaths(up proxy.UpstreamConfig, baseDir string) proxy.UpstreamCo
 	return up
 }
 
-// allowedRuleTypes 与 proxy.CompileRouter 支持的规则类型保持一致。
-var allowedRuleTypes = map[string]struct{}{
-	"domain":         {},
-	"domain_suffix":  {},
-	"domain_keyword": {},
-	"domain_regex":   {},
-	"ip_cidr":        {},
-	"geosite":        {},
-	"match":          {},
-}
-
-var allowedRuleActions = map[string]struct{}{
-	proxy.ActionDirect:      {},
-	proxy.ActionProxy:       {},
-	proxy.ActionAuto:        {},
-	proxy.ActionDirectFirst: {},
-	proxy.ActionProxyFirst:  {},
-	proxy.ActionDeny:        {},
-}
-
 // validateRouteRule 在写入前校验路由规则，避免把非法规则持久化到磁盘。
 func validateRouteRule(rule proxy.RouteRule, upstreams []proxy.UpstreamConfig) error {
-	typ := strings.ToLower(strings.TrimSpace(rule.Type))
-	if _, ok := allowedRuleTypes[typ]; !ok {
-		return fmt.Errorf("unsupported rule type %q", rule.Type)
-	}
-	action := strings.ToLower(strings.TrimSpace(rule.Action))
-	if action == "" {
-		action = proxy.ActionAuto
-	}
-	if _, ok := allowedRuleActions[action]; !ok {
-		return fmt.Errorf("unsupported rule action %q", rule.Action)
-	}
-	if action == proxy.ActionDeny && typ == "match" {
-		return errors.New("deny action is not allowed with type match")
-	}
-
-	values := make([]string, 0, len(rule.Values))
-	for _, v := range rule.Values {
-		v = strings.TrimSpace(v)
-		if v != "" {
-			values = append(values, v)
-		}
-	}
-	if typ != "match" && len(values) == 0 {
-		return fmt.Errorf("rule type %q requires at least one value", typ)
-	}
-	switch typ {
-	case "domain_regex":
-		for _, v := range values {
-			if _, err := regexp.Compile(v); err != nil {
-				return fmt.Errorf("invalid domain_regex %q: %w", v, err)
-			}
-		}
-	case "ip_cidr":
-		for _, v := range values {
-			if _, _, err := net.ParseCIDR(v); err != nil {
-				return fmt.Errorf("invalid ip_cidr %q: %w", v, err)
-			}
-		}
+	// 静态部分（类型/动作/值格式）与路由器编译共用同一套校验，避免漂移。
+	if err := proxy.ValidateRouteRuleStatic(rule); err != nil {
+		return err
 	}
 
 	// 禁用规则不参与匹配，允许它引用暂时不存在的上游（例如上游正在重建）；

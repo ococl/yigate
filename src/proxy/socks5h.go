@@ -69,7 +69,11 @@ func (r *Router) DialSocks5H(target string, mgr *UpstreamManager, sourceIP ...st
 	if err := r.CheckTarget(target); err != nil {
 		return nil, err
 	}
-	key := socks5hRoutePrefix + routeCacheKey(target)
+	sip := ""
+	if len(sourceIP) > 0 {
+		sip = sourceIP[0]
+	}
+	key := socks5hRoutePrefix + routeCacheKeyFor(target, "", sip, r.socks5h.Upstreams)
 	if entry, ok := r.cache.Get(key); ok && entry.Action == ActionProxy && entry.UpstreamName != "" {
 		if up := mgr.Socks5ByName(entry.UpstreamName); up != nil {
 			conn, err := up.DialSOCKS5H(target)
@@ -84,10 +88,6 @@ func (r *Router) DialSocks5H(target string, mgr *UpstreamManager, sourceIP ...st
 		}
 	}
 
-	sip := ""
-	if len(sourceIP) > 0 {
-		sip = sourceIP[0]
-	}
 	var lastErr error
 	names := r.socks5h.Upstreams
 	tried := make(map[*Upstream]struct{})

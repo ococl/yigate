@@ -68,6 +68,46 @@ func TestHandleHTTPChunkedRequest(t *testing.T) {
 	}
 }
 
+func TestHandleHTTPDenyRule(t *testing.T) {
+	cases := []struct {
+		name    string
+		request string
+	}{
+		{
+			name: "buffered",
+			request: "GET http://blocked.example/ HTTP/1.1\r\n" +
+				"Host: blocked.example\r\n\r\n",
+		},
+		{
+			name: "streamed",
+			request: "POST http://blocked.example/ HTTP/1.1\r\n" +
+				"Host: blocked.example\r\n" +
+				"Transfer-Encoding: chunked\r\n\r\n" +
+				"5\r\nhello\r\n0\r\n\r\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			router, _ := NewRouter(RoutingConfig{
+				Final: ActionDirect,
+				Rules: []RouteRule{{Type: "domain", Values: []string{"blocked.example"}, Action: ActionDeny}},
+			}, DNSConfig{})
+			mgr, _ := NewUpstreamManager([]UpstreamConfig{})
+			c1, c2 := net.Pipe()
+			go func() {
+				defer c2.Close()
+				HandleHTTP(c2, bufio.NewReader(c2), nil, mgr, router, nil)
+			}()
+			c1.Write([]byte(tc.request))
+			br := bufio.NewReader(c1)
+			line, _ := br.ReadString('\n')
+			if !strings.Contains(line, "403") {
+				t.Fatalf("expected 403 for deny rule, got %q", line)
+			}
+		})
+	}
+}
+
 func TestHandleHTTPAuthFailed(t *testing.T) {
 	router, _ := NewRouter(RoutingConfig{Final: ActionDirect}, DNSConfig{})
 	mgr, _ := NewUpstreamManager([]UpstreamConfig{})

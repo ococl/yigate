@@ -69,9 +69,18 @@ func dialSOCKS5RecoveredTarget(rewritten string, original string, mgr *UpstreamM
 			return conn, nil
 		}
 		// 域名路由失败后再尝试本地解析兜底。
-		if conn, err := dialLocalResolvedTarget(rewritten, mgr, router, sip); err == nil {
-			Logger().Infow("socks5 local re-resolve succeeded", "target", rewritten)
-			return conn, nil
+		// 但对 direct / deny 决策禁止兜底：把域名换成 IP 后重新 Decide 会丢失
+		// 域名规则的语义，可能把"只走直连"或"拒绝"的流量改走代理。
+		allowFallback := true
+		if router != nil {
+			decision := router.Decide(rewritten)
+			allowFallback = decision.Action != ActionDirect && decision.Action != ActionDeny
+		}
+		if allowFallback {
+			if conn, err := dialLocalResolvedTarget(rewritten, mgr, router, sip); err == nil {
+				Logger().Infow("socks5 local re-resolve succeeded", "target", rewritten)
+				return conn, nil
+			}
 		}
 	}
 	return dialTargetForRequest(original, mgr, router, sip)

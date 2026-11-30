@@ -190,6 +190,31 @@ func TestSOCKS5Connect(t *testing.T) {
 	}
 }
 
+// TestSOCKS5BindDenyRule 验证 BIND 入口遵循路由 deny 规则。
+func TestSOCKS5BindDenyRule(t *testing.T) {
+	router, err := NewRouter(RoutingConfig{
+		Final: ActionDirect,
+		Rules: []RouteRule{{Type: "ip_cidr", Values: []string{"8.8.8.8/32"}, Action: ActionDeny}},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, server := net.Pipe()
+	go func() {
+		defer server.Close()
+		handleSOCKS5Bind(server, "8.8.8.8:8080", nil, router, "")
+	}()
+
+	reply := make([]byte, 10)
+	if _, err := client.Read(reply); err != nil {
+		t.Fatalf("read bind reply: %v", err)
+	}
+	if reply[1] != 0x02 {
+		t.Fatalf("denied bind reply = 0x%02x, want 0x02", reply[1])
+	}
+	client.Close()
+}
+
 func TestSOCKS5Bind(t *testing.T) {
 	addr, stop := startTestSOCKS5Server(t, nil)
 	defer stop()

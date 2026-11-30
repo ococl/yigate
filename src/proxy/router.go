@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -209,6 +210,13 @@ func NewRouter(cfg RoutingConfig, dnsCfg DNSConfig) (*Router, error) {
 			}
 		}
 	}
+	// 暴露可观测指标：配置含 geosite 规则但数据不可用时，分流会静默降级，
+	// 运维需要能从 /metrics 发现这一状态，而不是等到流量异常才排查。
+	geoSiteAvailable := 1.0
+	if len(codes) > 0 && matcher == nil {
+		geoSiteAvailable = 0
+	}
+	MetricSet("yigate_geosite_matching_available", geoSiteAvailable)
 
 	r := &Router{
 		final:   RouteDecision{Action: finalAction},
@@ -243,20 +251,62 @@ func NewRouter(cfg RoutingConfig, dnsCfg DNSConfig) (*Router, error) {
 	return r, nil
 }
 
-func compileRouteRule(rule RouteRule) (compiledRouteRule, error) {
+// ValidateRouteRuleStatic 校验路由规则的静态部分（类型、动作、值格式），
+// 供 YAML 配置加载与管理 API 共享，避免两套校验逻辑漂移。
+// 数据相关校验（如 geosite code 是否存在于数据文件）由 NewRouter 负责。
+func ValidateRouteRuleStatic(rule RouteRule) error {
 	typ := normalizeRuleType(rule.Type)
 	if typ == "" {
-		return compiledRouteRule{}, fmt.Errorf("type must not be empty")
+		return fmt.Errorf("type must not be empty")
 	}
 	action := normalizeAction(rule.Action)
 	if action == "" {
 		action = ActionAuto
 	}
 	if !validAction(action) {
-		return compiledRouteRule{}, fmt.Errorf("unsupported action %q", rule.Action)
+		return fmt.Errorf("unsupported action %q", rule.Action)
 	}
 	if action == ActionDeny && typ == "match" {
-		return compiledRouteRule{}, fmt.Errorf("deny action is not allowed with type match")
+		return fmt.Errorf("deny action is not allowed with type match")
+	}
+	values := make([]string, 0, len(rule.Values))
+	for _, v := range rule.Values {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			values = append(values, v)
+		}
+	}
+	if typ != "match" && len(values) == 0 {
+		return fmt.Errorf("rule type %q requires at least one value", typ)
+	}
+	switch typ {
+	case "domain", "domain_suffix", "domain_keyword", "geosite", "match":
+	case "domain_regex":
+		for _, v := range values {
+			if _, err := regexp.Compile(v); err != nil {
+				return fmt.Errorf("invalid domain_regex %q: %w", v, err)
+			}
+		}
+	case "ip_cidr":
+		for _, v := range values {
+			if _, _, err := net.ParseCIDR(v); err != nil {
+				return fmt.Errorf("invalid ip_cidr %q: %w", v, err)
+			}
+		}
+	default:
+		return fmt.Errorf("unsupported type %q", rule.Type)
+	}
+	return nil
+}
+
+func compileRouteRule(rule RouteRule) (compiledRouteRule, error) {
+	typ := normalizeRuleType(rule.Type)
+	action := normalizeAction(rule.Action)
+	if action == "" {
+		action = ActionAuto
+	}
+	if err := ValidateRouteRuleStatic(rule); err != nil {
+		return compiledRouteRule{}, err
 	}
 	compiled := compiledRouteRule{
 		typ: typ,
@@ -377,7 +427,8 @@ func (r *Router) Dial(target string, mgr *UpstreamManager, sourceIP ...string) (
 	case ActionDirect:
 		return r.dialDirectChecked(target)
 	case ActionProxy:
-		conn, _, err := r.dialProxy(target, mgr, decision.Upstreams, sip)
+		key := routeCacheKeyFor(target, "", sip, decision.Upstreams)
+		conn, _, err := r.dialProxy(target, key, mgr, decision.Upstreams, sip)
 		return conn, err
 	default:
 		return r.dialAuto(target, mgr, decision.Upstreams, sip, decision.Mode)
@@ -436,10 +487,10 @@ func (r *Router) Stop() {
 }
 
 func (r *Router) dialAuto(target string, mgr *UpstreamManager, upstreams []string, sourceIP, mode string) (net.Conn, error) {
-	key := routeCacheKey(target)
 	if mode == "" {
 		mode = r.auto.Mode
 	}
+	key := routeCacheKeyFor(target, mode, sourceIP, upstreams)
 	if entry, ok := r.cache.Get(key); ok {
 		switch entry.Action {
 		case ActionDirect:
@@ -456,7 +507,7 @@ func (r *Router) dialAuto(target string, mgr *UpstreamManager, upstreams []strin
 				r.cache.Delete(key)
 				break
 			}
-			conn, _, err := r.dialProxy(target, mgr, []string{entry.UpstreamName}, sourceIP)
+			conn, _, err := r.dialProxy(target, key, mgr, []string{entry.UpstreamName}, sourceIP)
 			if err == nil {
 				return conn, nil
 			}
@@ -472,7 +523,7 @@ func (r *Router) dialAuto(target string, mgr *UpstreamManager, upstreams []strin
 			return entry, nil
 		}
 		if mode == "proxy_first" {
-			conn, up, dialErr := r.dialProxy(target, mgr, upstreams, sourceIP)
+			conn, up, dialErr := r.dialProxy(target, key, mgr, upstreams, sourceIP)
 			if dialErr == nil {
 				_ = conn.Close()
 				r.cache.SetProxy(key, up.Name, r.auto.CacheTTL)
@@ -493,7 +544,7 @@ func (r *Router) dialAuto(target string, mgr *UpstreamManager, upstreams []strin
 			r.cache.SetDirect(key, r.auto.CacheTTL)
 			return RouteCacheEntry{Action: ActionDirect}, nil
 		}
-		conn, up, proxyErr := r.dialProxy(target, mgr, upstreams, sourceIP)
+		conn, up, proxyErr := r.dialProxy(target, key, mgr, upstreams, sourceIP)
 		if proxyErr == nil {
 			_ = conn.Close()
 			r.cache.SetProxy(key, up.Name, r.auto.CacheTTL)
@@ -513,15 +564,14 @@ func (r *Router) dialAuto(target string, mgr *UpstreamManager, upstreams []strin
 		return r.dialDirectChecked(target)
 	case ActionProxy:
 		if entry.UpstreamName != "" {
-			conn, _, err := r.dialProxy(target, mgr, []string{entry.UpstreamName}, sourceIP)
+			conn, _, err := r.dialProxy(target, key, mgr, []string{entry.UpstreamName}, sourceIP)
 			return conn, err
 		}
 	}
 	return nil, fmt.Errorf("unsupported cached route action %q", entry.Action)
 }
 
-func (r *Router) dialProxy(target string, mgr *UpstreamManager, names []string, sourceIP string) (net.Conn, *Upstream, error) {
-	key := routeCacheKey(target)
+func (r *Router) dialProxy(target, key string, mgr *UpstreamManager, names []string, sourceIP string) (net.Conn, *Upstream, error) {
 	if len(names) == 0 {
 		if entry, ok := r.cache.Get(key); ok && entry.Action == ActionProxy && entry.UpstreamName != "" {
 			if conn, up, err := mgr.DialOne(target, entry.UpstreamName); err == nil {
@@ -587,8 +637,24 @@ func (rule compiledRouteRule) match(host string, ip net.IP, matcher *GeoSiteMatc
 	return false
 }
 
+// routeCacheKey 返回目标的基础缓存键（含端口）。
+// 端口必须纳入：不同端口的连通性与上游健康状态独立，共用键会串扰。
 func routeCacheKey(target string) string {
-	return normalizeTargetHost(target)
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		return normalizeTargetHost(target) + "|:"
+	}
+	return normalizeTargetHost(host) + "|" + port
+}
+
+// routeCacheKeyFor 返回带完整决策维度的缓存键。
+// 必须纳入 mode（探测顺序）、sourceIP（source_ip_hash 会话保持）、upstreams（规则限定的上游集合），
+// 否则不同规则/客户端会复用彼此的探测结果，导致路由被错误钉住。
+func routeCacheKeyFor(target, mode, sourceIP string, upstreams []string) string {
+	base := routeCacheKey(target)
+	names := append([]string(nil), upstreams...)
+	sort.Strings(names)
+	return base + "|" + mode + "|" + sourceIP + "|" + strings.Join(names, ",")
 }
 
 func normalizeTargetHost(target string) string {

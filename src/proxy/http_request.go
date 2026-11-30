@@ -60,6 +60,11 @@ func handleHTTPRequest(client net.Conn, req *http.Request, mgr *UpstreamManager,
 	// 必须先决策：socks5h 等价于走代理，只在决策允许走代理时启用，
 	// 否则会绕过 direct / direct_first 规则。
 	decision := router.Decide(targetHost(req))
+	if decision.Action == ActionDeny {
+		writePolicyDeniedResponse(client, targetHost(req),
+			NewError(CodeDestinationDenied, "destination denied by route rule: "+targetHost(req)))
+		return false
+	}
 	if router.Socks5HApplies(decision) {
 		resp, err = requestViaSocks5H(req, mgr, router, resetBody)
 		if err == nil {
@@ -84,7 +89,8 @@ func handleHTTPRequest(client net.Conn, req *http.Request, mgr *UpstreamManager,
 		resetBody()
 		resp, err = directRequest(req, router)
 	case ActionProxy:
-		resp, err = requestViaProxy(req, mgr, router, decision.Upstreams, resetBody, sourceIP)
+		key := routeCacheKeyFor(targetHost(req), "", sourceIP, decision.Upstreams)
+		resp, err = requestViaProxy(req, mgr, router, key, decision.Upstreams, resetBody, sourceIP)
 	default:
 		resp, err = requestAuto(req, mgr, router, decision, resetBody, sourceIP)
 	}
@@ -168,6 +174,11 @@ func handleStreamedRequest(client net.Conn, req *http.Request, mgr *UpstreamMana
 	var resp *http.Response
 	var err error
 	decision := router.Decide(targetHost(req))
+	if decision.Action == ActionDeny {
+		writePolicyDeniedResponse(client, targetHost(req),
+			NewError(CodeDestinationDenied, "destination denied by route rule: "+targetHost(req)))
+		return false
+	}
 	if router.Socks5HApplies(decision) {
 		resp, err = requestViaSocks5H(req, mgr, router, func() {})
 		if err == nil {
@@ -232,14 +243,16 @@ func requestViaProxyNoRetry(req *http.Request, mgr *UpstreamManager, router *Rou
 	}
 	resp, err := forwardRequest(req, up)
 	if err == nil {
-		router.cache.SetProxy(routeCacheKey(targetHost(req)), up.Name, router.auto.CacheTTL)
+		key := routeCacheKeyFor(targetHost(req), "", sourceIP, names)
+		router.cache.SetProxy(key, up.Name, router.auto.CacheTTL)
 	}
 	return resp, err
 }
 
 func requestAuto(req *http.Request, mgr *UpstreamManager, router *Router, decision RouteDecision, resetBody func(), sourceIP string) (*http.Response, error) {
 	target := targetHost(req)
-	key := routeCacheKey(target)
+	mode := router.autoMode(decision)
+	key := routeCacheKeyFor(target, mode, sourceIP, decision.Upstreams)
 	if entry, ok := router.cache.Get(key); ok {
 		switch entry.Action {
 		case ActionDirect:
@@ -252,11 +265,11 @@ func requestAuto(req *http.Request, mgr *UpstreamManager, router *Router, decisi
 		case ActionProxy:
 			// direct_first 规则必须真实探测直连，不能复用缓存的代理结果，
 			// 否则规则要求直连时仍会走代理。删除后继续走下面的直连优先探测。
-			if router.autoMode(decision) != "proxy_first" {
+			if mode != "proxy_first" {
 				router.cache.Delete(key)
 				break
 			}
-			resp, err := requestViaProxy(req, mgr, router, []string{entry.UpstreamName}, resetBody, sourceIP)
+			resp, err := requestViaProxy(req, mgr, router, key, []string{entry.UpstreamName}, resetBody, sourceIP)
 			if err == nil {
 				return resp, nil
 			}
@@ -264,8 +277,8 @@ func requestAuto(req *http.Request, mgr *UpstreamManager, router *Router, decisi
 		}
 	}
 
-	if router.autoMode(decision) == "proxy_first" {
-		resp, err := requestViaProxy(req, mgr, router, decision.Upstreams, resetBody, sourceIP)
+	if mode == "proxy_first" {
+		resp, err := requestViaProxy(req, mgr, router, key, decision.Upstreams, resetBody, sourceIP)
 		if err == nil {
 			return resp, nil
 		}
@@ -283,14 +296,14 @@ func requestAuto(req *http.Request, mgr *UpstreamManager, router *Router, decisi
 		router.cache.SetDirect(key, router.auto.CacheTTL)
 		return resp, nil
 	}
-	resp, proxyErr := requestViaProxy(req, mgr, router, decision.Upstreams, resetBody, sourceIP)
+	resp, proxyErr := requestViaProxy(req, mgr, router, key, decision.Upstreams, resetBody, sourceIP)
 	if proxyErr == nil {
 		return resp, nil
 	}
 	return nil, fmt.Errorf("direct failed: %v; proxy failed: %w", directErr, proxyErr)
 }
 
-func requestViaProxy(req *http.Request, mgr *UpstreamManager, router *Router, names []string, resetBody func(), sourceIP string) (*http.Response, error) {
+func requestViaProxy(req *http.Request, mgr *UpstreamManager, router *Router, key string, names []string, resetBody func(), sourceIP string) (*http.Response, error) {
 	var lastErr error
 	tried := make(map[*Upstream]struct{})
 	for i := 0; i < mgr.AttemptCount(names); i++ {
@@ -303,7 +316,7 @@ func requestViaProxy(req *http.Request, mgr *UpstreamManager, router *Router, na
 		resp, err := forwardRequest(req, up)
 		if err == nil {
 			mgr.markAlive(up)
-			router.cache.SetProxy(routeCacheKey(targetHost(req)), up.Name, router.auto.CacheTTL)
+			router.cache.SetProxy(key, up.Name, router.auto.CacheTTL)
 			return resp, nil
 		}
 		lastErr = err

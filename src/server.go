@@ -231,9 +231,12 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 		}
 	}
 	updater := proxy.NewGeoSiteUpdater(cfg.Routing.GeoSite, mgr)
-	if initialLoad && proxy.HasGeoSiteRules(cfg.Routing.Rules) && cfg.Routing.GeoSite.Path != "" {
+	// 不区分首启/热加载：只要配置含 geosite 规则且数据文件不可用，就同步补齐
+	// 一次并启动恢复循环。每次 applyConfig 都新建 updater、旧的会被 Stop，
+	// 因此不会重复启动 goroutine。
+	if proxy.HasGeoSiteRules(cfg.Routing.Rules) && cfg.Routing.GeoSite.Path != "" {
 		if !updater.IsFileAvailable() {
-			// 首启时同步补齐一次，避免 geosite 规则在恢复循环的首次 tick 之前
+			// 同步补齐一次，避免 geosite 规则在恢复循环的首次 tick 之前
 			// （默认 30 分钟）完全失效。带超时以免阻塞监听启动过久。
 			downloadCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			ready := updater.EnsureFileAvailable(downloadCtx)

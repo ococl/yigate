@@ -30,6 +30,7 @@ type udpRelay struct {
 	useUpstream   bool
 	sessions      map[string]*udpSession
 	policy        *DestinationPolicy
+	router        *Router
 	mu            sync.Mutex
 	clientMu      sync.RWMutex
 	stopOnce      sync.Once
@@ -181,11 +182,10 @@ func (r *udpRelay) run(clientReader *bufio.Reader) {
 
 		if r.useUpstream && r.upPacketConn != nil {
 			// 级联模式由上游解析并转发，同样不能绕过目标访问策略。
-			if r.policy != nil {
-				if err := r.policy.CheckTarget(target); err != nil {
-					Logger().Warnw("udp relay upstream target denied by policy", "target", target, "error", err)
-					continue
-				}
+			// 用 router.CheckTarget 保留原始域名，避免预解析校验被跳过。
+			if err := r.checkUDPTarget(target); err != nil {
+				Logger().Warnw("udp relay upstream target denied by policy", "target", target, "error", err)
+				continue
 			}
 			packet := append(buf[:dataOff], data...)
 			if _, err := r.upPacketConn.Write(packet); err != nil {
@@ -200,16 +200,27 @@ func (r *udpRelay) run(clientReader *bufio.Reader) {
 	}
 }
 
+// checkUDPTarget 统一 UDP 目标访问策略检查。
+// 有 router 时用 router.CheckTarget 保留原始域名（支持域名规则与预解析 IP 校验），
+// 否则回退到仅按解析后 IP 检查的旧逻辑（兼容无 router 的测试场景）。
+func (r *udpRelay) checkUDPTarget(target string) error {
+	if r.router != nil {
+		return r.router.CheckTarget(target)
+	}
+	if r.policy != nil {
+		return r.policy.CheckTarget(target)
+	}
+	return nil
+}
+
 func (r *udpRelay) forwardToTarget(target string, data []byte) error {
 	udpAddr, err := net.ResolveUDPAddr("udp", target)
 	if err != nil {
 		return err
 	}
-	if r.policy != nil {
-		if err := r.policy.Check(udpAddr.IP.String(), udpAddr.Port, udpAddr.IP); err != nil {
-			Logger().Warnw("udp relay target denied by policy", "target", target, "error", err)
-			return err
-		}
+	if err := r.checkUDPTarget(target); err != nil {
+		Logger().Warnw("udp relay target denied by policy", "target", target, "error", err)
+		return err
 	}
 
 	r.mu.Lock()

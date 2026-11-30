@@ -16,26 +16,50 @@ import (
 var bindSecondReplyTimeout = 30 * time.Second
 
 func handleSOCKS5Bind(client net.Conn, target string, mgr *UpstreamManager, router *Router, user string) {
-	if router != nil && router.Policy() != nil {
-		if err := router.Policy().CheckTarget(target); err != nil {
+	if router != nil {
+		decision := router.Decide(target)
+		if decision.Action == ActionDeny {
+			Logger().Warnw("socks5 bind target denied by route rule", "target", target)
+			socks5Reply(client, 0x02)
+			return
+		}
+		// 用 router.CheckTarget 统一策略检查（含必要时预解析并逐个 IP 校验），
+		// 而不是绕过它只查 Policy.CheckTarget。
+		if err := router.CheckTarget(target); err != nil {
 			Logger().Warnw("socks5 bind target denied by policy", "target", target, "error", err)
 			socks5Reply(client, 0x02)
 			return
 		}
-	}
-	if mgr != nil && mgr.Socks5AttemptCount(nil) > 0 {
+		if decision.Action == ActionDirect && mgr != nil {
+			// direct 规则只走直连，跳过上游级联。
+			localSOCKS5Bind(client, target, router.Policy(), user)
+			return
+		}
+		if mgr != nil && mgr.Socks5AttemptCount(decision.Upstreams) > 0 {
+			upConn, listenAddr, _, err := mgr.DialSOCKS5Bind(target, decision.Upstreams)
+			if err == nil {
+				defer upConn.Close()
+				// 级联中继一旦开始就可能已经向客户端回过第一次响应，此时再回退
+				// 本地 BIND 会重复回复，让客户端拿到两个不同的监听地址。
+				// 所以中继失败直接结束本次请求，由客户端重新发起。
+				if relayErr := relaySOCKS5Bind(client, upConn, listenAddr, user); relayErr != nil {
+					Logger().Warnw("socks5 bind upstream relay failed", "error", relayErr)
+				}
+				return
+			}
+			// 还没回复过客户端，拨号/握手失败可以安全回退到本地实现。
+			Logger().Warnw("socks5 bind upstream failed", "target", target, "error", err)
+		}
+	} else if mgr != nil && mgr.Socks5AttemptCount(nil) > 0 {
+		// router 为 nil 时保持旧行为（测试兼容）。
 		upConn, listenAddr, _, err := mgr.DialSOCKS5Bind(target, nil)
 		if err == nil {
 			defer upConn.Close()
-			// 级联中继一旦开始就可能已经向客户端回过第一次响应，此时再回退
-			// 本地 BIND 会重复回复，让客户端拿到两个不同的监听地址。
-			// 所以中继失败直接结束本次请求，由客户端重新发起。
-			if err := relaySOCKS5Bind(client, upConn, listenAddr, user); err != nil {
-				Logger().Warnw("socks5 bind upstream relay failed", "error", err)
+			if relayErr := relaySOCKS5Bind(client, upConn, listenAddr, user); relayErr != nil {
+				Logger().Warnw("socks5 bind upstream relay failed", "error", relayErr)
 			}
 			return
 		}
-		// 还没回复过客户端，拨号/握手失败可以安全回退到本地实现。
 		Logger().Warnw("socks5 bind upstream failed", "target", target, "error", err)
 	}
 	// 回退：本地 BIND
@@ -148,13 +172,29 @@ func handleSOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, targe
 		Logger().Warnw("clear socks5 udp control deadline failed", "error", err)
 	}
 	policy := router.Policy()
-	if mgr != nil && mgr.Socks5AttemptCount(nil) > 0 {
-		upConn, upUDPAddr, _, err := mgr.DialSOCKS5UDP(target, nil)
+	decision := RouteDecision{Action: ActionAuto}
+	if router != nil {
+		decision = router.Decide(target)
+		if decision.Action == ActionDeny {
+			Logger().Warnw("socks5 udp associate target denied by route rule", "target", target)
+			socks5Reply(client, 0x02)
+			return
+		}
+		if err := router.CheckTarget(target); err != nil {
+			Logger().Warnw("socks5 udp associate target denied by policy", "target", target, "error", err)
+			socks5Reply(client, 0x02)
+			return
+		}
+	}
+	// direct 规则只走直连，跳过上游级联；其余决策允许走 SOCKS5 上游。
+	allowUpstream := decision.Action != ActionDirect && mgr != nil && mgr.Socks5AttemptCount(decision.Upstreams) > 0
+	if allowUpstream {
+		upConn, upUDPAddr, _, err := mgr.DialSOCKS5UDP(target, decision.Upstreams)
 		if err == nil {
 			// 控制连接随中继结束一并关闭，成功路径也不能漏。
 			defer upConn.Close()
 			// 同 BIND：已回复过客户端就不再回退，避免重复响应。
-			if err := relaySOCKS5UDPAssociate(client, clientReader, upConn, upUDPAddr, policy); err != nil {
+			if err := relaySOCKS5UDPAssociate(client, clientReader, upConn, upUDPAddr, policy, router); err != nil {
 				Logger().Warnw("socks5 udp associate upstream relay failed", "error", err)
 			}
 			return
@@ -162,11 +202,11 @@ func handleSOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, targe
 		Logger().Warnw("socks5 udp associate upstream failed", "target", target, "error", err)
 	}
 	// 回退：本地 UDP 中继
-	localSOCKS5UDPAssociate(client, clientReader, target, policy)
+	localSOCKS5UDPAssociate(client, clientReader, target, policy, router)
 }
 
 // relaySOCKS5UDPAssociate 通过上游 SOCKS5 UDP ASSOCIATE 做 UDP 中继。
-func relaySOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, upConn net.Conn, upUDPAddr *net.UDPAddr, policy *DestinationPolicy) error {
+func relaySOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, upConn net.Conn, upUDPAddr *net.UDPAddr, policy *DestinationPolicy, router *Router) error {
 	addr := &net.UDPAddr{IP: net.IPv4zero, Port: 0}
 	ln, err := net.ListenUDP("udp", addr)
 	if err != nil {
@@ -192,6 +232,7 @@ func relaySOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, upConn
 		upPacketConn: upPacketConn,
 		useUpstream:  true,
 		policy:       policy,
+		router:       router,
 		sessions:     make(map[string]*udpSession),
 		quit:         make(chan struct{}),
 	}
@@ -200,7 +241,7 @@ func relaySOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, upConn
 }
 
 // localSOCKS5UDPAssociate 本地实现 SOCKS5 UDP ASSOCIATE。
-func localSOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, target string, policy *DestinationPolicy) {
+func localSOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, target string, policy *DestinationPolicy, router *Router) {
 	addr := &net.UDPAddr{IP: net.IPv4zero, Port: 0}
 	if host, port, _ := net.SplitHostPort(target); host != "" {
 		if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
@@ -228,6 +269,7 @@ func localSOCKS5UDPAssociate(client net.Conn, clientReader *bufio.Reader, target
 		ln:          conn,
 		useUpstream: false,
 		policy:      policy,
+		router:      router,
 		sessions:    make(map[string]*udpSession),
 		quit:        make(chan struct{}),
 	}

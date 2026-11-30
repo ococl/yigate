@@ -172,15 +172,8 @@ routing:
     - type: geosite
       values: ["CN"]
       action: direct_first
-    - type: ip_cidr
-      values:
-        - "10.0.0.0/8"
-        - "172.16.0.0/12"
-        - "192.168.0.0/16"
-        - "100.64.0.0/10"
-        - "fc00::/7"       # IPv6 ULA
-        - "fe80::/10"      # IPv6 link-local
-      action: direct
+    # 私有网段（10/8、192.168/16 等）由 destination_policy.protect_private 默认拒绝，
+    # 在此加 direct 规则不会生效。需要访问内网请显式调整 destination_policy。
     - type: domain_suffix
       values: ["docker.io"]
       action: proxy

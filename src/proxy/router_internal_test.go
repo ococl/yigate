@@ -126,7 +126,7 @@ func TestRouterDialAutoDirectFirstIgnoresCachedProxy(t *testing.T) {
 	}
 
 	target := startMockTarget(t)
-	key := routeCacheKey(target)
+	key := routeCacheKeyFor(target, "direct_first", "", nil)
 	// 人为污染缓存：把本应直连的目标记为走代理。
 	router.cache.SetProxy(key, "stale-upstream", time.Hour)
 	if entry, ok := router.cache.Get(key); !ok || entry.Action != ActionProxy {
@@ -162,6 +162,34 @@ func TestRouterDialAutoProxyFirst(t *testing.T) {
 		t.Fatalf("dial auto proxy first: %v", err)
 	}
 	conn.Close()
+}
+
+// TestRouteCacheKeyDimensions 验证缓存键纳入端口、mode、sourceIP 与上游集合，
+// 防止跨端口/跨客户端/跨规则的探测结果串扰。
+func TestRouteCacheKeyDimensions(t *testing.T) {
+	base := routeCacheKeyFor("example.com:80", "direct_first", "", nil)
+	cases := []struct {
+		name string
+		key  string
+	}{
+		{"port", routeCacheKeyFor("example.com:443", "direct_first", "", nil)},
+		{"mode", routeCacheKeyFor("example.com:80", "proxy_first", "", nil)},
+		{"sourceIP", routeCacheKeyFor("example.com:80", "direct_first", "1.2.3.4", nil)},
+		{"upstreams", routeCacheKeyFor("example.com:80", "direct_first", "", []string{"up1"})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.key == base {
+				t.Fatalf("%s must produce a distinct cache key", tc.name)
+			}
+		})
+	}
+	// 上游集合顺序不应影响键（稳定指纹）。
+	a := routeCacheKeyFor("example.com:80", "direct_first", "", []string{"up1", "up2"})
+	b := routeCacheKeyFor("example.com:80", "direct_first", "", []string{"up2", "up1"})
+	if a != b {
+		t.Fatal("upstream order must not affect cache key")
+	}
 }
 
 func TestRouterDialAutoProxyFallback(t *testing.T) {
@@ -200,7 +228,7 @@ func TestRouterRuleProxyFirstOverridesGlobal(t *testing.T) {
 	}
 	conn.Close()
 
-	entry, ok := router.cache.Get(routeCacheKey(target))
+	entry, ok := router.cache.Get(routeCacheKeyFor(target, "proxy_first", "", nil))
 	if !ok || entry.Action != ActionProxy {
 		t.Fatalf("proxy_first should prefer proxy, got entry=%+v ok=%v", entry, ok)
 	}
@@ -228,7 +256,7 @@ func TestRouterRuleDirectFirstOverridesGlobal(t *testing.T) {
 	}
 	conn.Close()
 
-	entry, ok := router.cache.Get(routeCacheKey(target))
+	entry, ok := router.cache.Get(routeCacheKeyFor(target, "direct_first", "", nil))
 	if !ok || entry.Action != ActionDirect {
 		t.Fatalf("direct_first should prefer direct, got entry=%+v ok=%v", entry, ok)
 	}

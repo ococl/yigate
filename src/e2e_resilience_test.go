@@ -346,6 +346,8 @@ func TestE2EBindUpstreamFailureDoesNotDuplicateReply(t *testing.T) {
 	upAddr := startSocks5BindThenCloseUpstream(t)
 	proxyAddr, _ := startE2EServer(t, func(cfg *Config) {
 		cfg.Upstreams = []proxy.UpstreamConfig{{Name: "u", URL: "socks5://" + upAddr}}
+		// BIND 现在遵循路由决策：显式让目标走代理才会级联到上游。
+		cfg.Routing.Rules = []proxy.RouteRule{{Type: "match", Action: "proxy"}}
 	})
 
 	conn, br, _ := socks5Connect(t, proxyAddr, 0x02, "198.51.100.7:8080")

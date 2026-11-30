@@ -20,7 +20,7 @@ func TestRequestViaProxy(t *testing.T) {
 	defer ts.Close()
 
 	req := httptest.NewRequest("GET", ts.URL+"/path", nil)
-	resp, err := requestViaProxy(req, mgr, router, nil, func() {}, "")
+	resp, err := requestViaProxy(req, mgr, router, "test-key", nil, func() {}, "")
 	if err != nil {
 		t.Fatalf("requestViaProxy: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestRequestViaProxyRetriesBufferedBody(t *testing.T) {
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(string(bodyBytes))), nil }
 		req.ContentLength = int64(len(bodyBytes))
 	}
-	resp, err := requestViaProxy(req, mgr, router, nil, resetBody, "")
+	resp, err := requestViaProxy(req, mgr, router, "test-key", nil, resetBody, "")
 	if err != nil {
 		t.Fatalf("requestViaProxy: %v", err)
 	}

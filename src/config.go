@@ -211,14 +211,9 @@ const (
 func defaultRoutingRules() []proxy.RouteRule {
 	return []proxy.RouteRule{
 		{Type: "geosite", Values: []string{"CN"}, Action: "direct_first"},
-		{
-			Type: "ip_cidr",
-			Values: []string{
-				"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-				"100.64.0.0/10", "fc00::/7", "fe80::/10",
-			},
-			Action: "direct",
-		},
+		// 私有网段不在这里加 direct 规则：destination_policy.protect_private
+		// 默认会拒绝这些目标，加了也永远不会生效。如需访问内网，
+		// 应显式调整 destination_policy 而非路由规则。
 		{Type: "domain_suffix", Values: []string{"docker.io"}, Action: "proxy"},
 		{Type: "domain_suffix", Values: []string{"docker.com"}, Action: "proxy"},
 		{Type: "domain_suffix", Values: []string{"ghcr.io"}, Action: "proxy"},
