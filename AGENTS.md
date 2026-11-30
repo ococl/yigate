@@ -234,7 +234,7 @@ cd web && YIGATE_E2E_BIN="$PWD/../build/yigate-e2e" npm run test:e2e
 - `domain_suffix`
 - `domain_keyword`
 - `domain_regex`（默认大小写不敏感，可用 `(?-i)` 关闭）
-- `ip_cidr`（支持 IPv4 和 IPv6 CIDR）
+- `ip_cidr`（支持 IPv4 和 IPv6 CIDR；只匹配字面 IP，不会先解析域名）
 - `geosite`（单个 code 不存在时只忽略该规则，不影响其它 geosite 规则）
 - `match`
 

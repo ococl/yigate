@@ -240,8 +240,9 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 	}
 	updater := proxy.NewGeoSiteUpdater(cfg.Routing.GeoSite, mgr)
 	// 不区分首启/热加载：只要配置含 geosite 规则且数据文件不可用，就同步补齐
-	// 一次并启动恢复循环。每次 applyConfig 都新建 updater、旧的会被 Stop，
-	// 因此不会重复启动 goroutine。
+	// 一次并在成功加载后启动恢复循环。恢复循环必须等本函数其余步骤都成功后再
+	// 启动，否则后续步骤失败会留下一个指向未生效配置的后台 goroutine。
+	needRecovery := false
 	if proxy.HasGeoSiteRules(cfg.Routing.Rules) && cfg.Routing.GeoSite.Path != "" {
 		if !updater.IsFileAvailable() {
 			// 同步补齐一次，避免 geosite 规则在恢复循环的首次 tick 之前
@@ -252,16 +253,7 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 			if !ready {
 				proxy.Logger().Warnw("geosite dat not found or invalid, geosite rules disabled; will retry periodically",
 					"path", cfg.Routing.GeoSite.Path)
-				updater.StartMissingFileRecovery(func() {
-					loaded, err := LoadConfigForReload(s.cfgPath, s.Config())
-					if err != nil {
-						proxy.Logger().Warnw("load config after geosite recovery failed", "error", err)
-						return
-					}
-					if err := s.applyConfig(loaded, false); err != nil {
-						proxy.Logger().Warnw("reload config after geosite recovery failed", "error", err)
-					}
-				})
+				needRecovery = true
 			}
 		}
 	}
@@ -481,6 +473,18 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 		if lr.access != nil {
 			lr.access.StartCleanup(5*time.Minute, 10*time.Minute)
 		}
+	}
+	if needRecovery {
+		updater.StartMissingFileRecovery(func() {
+			loaded, err := LoadConfigForReload(s.cfgPath, s.Config())
+			if err != nil {
+				proxy.Logger().Warnw("load config after geosite recovery failed", "error", err)
+				return
+			}
+			if err := s.applyConfig(loaded, false); err != nil {
+				proxy.Logger().Warnw("reload config after geosite recovery failed", "error", err)
+			}
+		})
 	}
 	updater.Start(func() {
 		loaded, err := LoadConfigForReload(s.cfgPath, s.Config())

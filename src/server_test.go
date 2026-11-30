@@ -930,6 +930,47 @@ routing:
 	conn.Close()
 }
 
+func TestServerFailedApplyKeepsPreviousRuntime(t *testing.T) {
+	dir := t.TempDir()
+	addr := findFreePort(t)
+	path := writeTestConfig(t, dir, `listen: `+addr+`
+log:
+  level: warn
+  output: stdout
+routing:
+  final: direct
+`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	s, err := NewServer(path, cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer stopTestServer(s)
+	if err := s.applyConfig(cfg, true); err != nil {
+		t.Fatalf("initial applyConfig: %v", err)
+	}
+	prevRouter := s.Router()
+	if prevRouter == nil {
+		t.Fatal("router not installed")
+	}
+
+	// 非法目标策略让 applyConfig 在建 router 之前失败。
+	bad := *cfg
+	bad.Routing.Final = "bogus-action"
+	if err := s.applyConfig(&bad, true); err == nil {
+		t.Fatal("expected applyConfig to fail with invalid final action")
+	}
+	if s.Router() != prevRouter {
+		t.Fatal("failed applyConfig replaced the active router")
+	}
+	if got := s.Router().Decide("example.com:80").Action; got != "direct" {
+		t.Fatalf("active routing changed to %q", got)
+	}
+}
+
 func TestServerApplyConfigAfterShutdownDoesNotInstallListener(t *testing.T) {
 	dir := t.TempDir()
 	addr := findFreePort(t)
