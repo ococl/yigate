@@ -65,6 +65,8 @@ main:
         - name: gates
           script: |
             bash scripts/check-release-configs.sh
+            # 内联 script 由 /bin/sh(dash) 执行，bash 专有语法会整段语法错误退出。
+            bash scripts/check-ci-script-portability.sh
             bash scripts/check-platforms-sync.sh
             # 所有发布通道共用同一份门禁：版本格式 / 工作区干净 / 正式版 tag 指向 HEAD。
             bash scripts/check-release-gates.sh "$BUILD_VERSION"
@@ -156,6 +158,8 @@ main:
             lint:
               script: |
                 bash scripts/check-gofmt.sh
+                # 内联 script 由 /bin/sh(dash) 执行，bash 专有语法会让整段脚本语法错误退出。
+                bash scripts/check-ci-script-portability.sh
                 cd src && go vet ./...
             unit-test:
               script: |
@@ -236,6 +240,8 @@ main:
         - name: gates
           script: |
             bash scripts/check-release-configs.sh
+            # 内联 script 由 /bin/sh(dash) 执行，bash 专有语法会整段语法错误退出。
+            bash scripts/check-ci-script-portability.sh
             bash scripts/check-platforms-sync.sh
             bash scripts/check-release-gates.sh "$BUILD_VERSION"
         - name: webui-deps
@@ -333,16 +339,20 @@ main:
                 # 复用前先确认二进制来自本次构建（prebuilt 是 COPY，旧产物会被静默打包）。
                 bash scripts/check-image-source.sh "$BUILD_VERSION" "${CNB_COMMIT:-}"
                 # 版本元数据必须显式传入，否则镜像 OCI label 恒为 dev/unknown。
-                BUILD_ARGS=(--build-arg VERSION="${BUILD_VERSION}" --build-arg COMMIT="${CNB_COMMIT:-}" --build-arg BUILD_TIME="${CNB_BUILD_START_TIME:-}")
+                # 用普通变量而不是 bash 数组：CNB 的内联 script 由 /bin/sh 执行，
+                # 数组语法在 dash 下是语法错误（曾让 ship 在 check-image-source 之后直接退出）。
+                set -- --build-arg "VERSION=${BUILD_VERSION}" \
+                       --build-arg "COMMIT=${CNB_COMMIT:-}" \
+                       --build-arg "BUILD_TIME=${CNB_BUILD_START_TIME:-}"
                 if echo "${BUILD_VERSION}" | grep -q -- '-'; then
-                  docker build --target prebuilt "${BUILD_ARGS[@]}" \
+                  docker build --target prebuilt "$@" \
                     -t "${IMAGE}:${BUILD_VERSION}" \
                     -f deploy/docker/Dockerfile .
                   # 冒烟放在 push 之前：启动不了的镜像不应进入仓库。
                   bash scripts/check-image-smoke.sh "${IMAGE}:${BUILD_VERSION}"
                   docker push "${IMAGE}:${BUILD_VERSION}"
                 else
-                  docker build --target prebuilt "${BUILD_ARGS[@]}" \
+                  docker build --target prebuilt "$@" \
                     -t "${IMAGE}:latest" \
                     -t "${IMAGE}:${BUILD_VERSION}" \
                     -f deploy/docker/Dockerfile .
