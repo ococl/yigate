@@ -123,7 +123,11 @@ func (u *Upstream) DialSOCKS5H(target string) (net.Conn, error) {
 	if !u.isSocks5() {
 		return nil, fmt.Errorf("upstream %q is not socks5", u.Name)
 	}
-	return u.dialSOCKS5(target)
+	conn, err := u.dialSOCKS5(target)
+	if err != nil {
+		return nil, err
+	}
+	return u.trackConn(conn), nil
 }
 
 // DialSOCKS5Bind 通过 SOCKS5 上游建立 BIND 请求，返回到上游的 TCP 连接和上游监听地址。

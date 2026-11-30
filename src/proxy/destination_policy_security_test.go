@@ -61,6 +61,8 @@ func TestDestinationPolicyBlocksNonStandardIPLiterals(t *testing.T) {
 		"0177.0.0.1:80",
 		"127.1:80",
 		"0x0a000001:80",
+		"2130706433.:80",
+		"127.0.0.1.:80",
 	} {
 		if err := p.CheckTarget(target); err == nil {
 			t.Fatalf("non-standard loopback literal %q should be denied", target)
@@ -68,6 +70,21 @@ func TestDestinationPolicyBlocksNonStandardIPLiterals(t *testing.T) {
 	}
 	if err := p.CheckTarget("example.com:80"); err != nil {
 		t.Fatalf("ordinary domain should not be affected: %v", err)
+	}
+}
+
+func TestDestinationPolicyWildcardDomains(t *testing.T) {
+	p := newTestPolicy(t, DestinationPolicyConfig{
+		DefaultAction: ActionAllow,
+		DenyDomains:   []string{"*.internal.example"},
+	})
+	for _, target := range []string{"host.internal.example:443", "host.INTERNAL.EXAMPLE.:443"} {
+		if err := p.CheckTarget(target); err == nil {
+			t.Fatalf("wildcard deny domain %q should be denied", target)
+		}
+	}
+	if err := p.CheckTarget("other.com:443"); err != nil {
+		t.Fatalf("unrelated domain should not be affected: %v", err)
 	}
 }
 

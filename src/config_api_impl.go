@@ -448,7 +448,20 @@ func (e *configEditor) AddRule(rule proxy.RouteRule) error {
 	if err := validateRouteRule(rule, cfg.Upstreams); err != nil {
 		return err
 	}
-	cfg.Routing.Rules = append(cfg.Routing.Rules, rule)
+	// match 是兜底规则，直接追加到它之后会让新规则永远不被命中。
+	rules := make([]proxy.RouteRule, 0, len(cfg.Routing.Rules)+1)
+	inserted := false
+	for _, existing := range cfg.Routing.Rules {
+		if !inserted && strings.EqualFold(strings.TrimSpace(existing.Type), "match") {
+			rules = append(rules, rule)
+			inserted = true
+		}
+		rules = append(rules, existing)
+	}
+	if !inserted {
+		rules = append(rules, rule)
+	}
+	cfg.Routing.Rules = rules
 	return e.saveAndApply(cfg)
 }
 

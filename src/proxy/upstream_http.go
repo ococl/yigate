@@ -93,9 +93,9 @@ func dialProxyConnWith(up *Upstream, u *url.URL, timeout time.Duration) (net.Con
 		return dialer.Dial("tcp", addr)
 	}
 	if up == nil {
-		return tls.DialWithDialer(dialer, "tcp", addr, tlsConfigForHost(addr))
+		return dialStandardTLS(dialer, addr, ClientTLSOptions{Protocol: TLSProtocolTLS}, ProxyHandshakeTimeout())
 	}
-	return up.tlsNeg.dial(addr, up.clientTLSOptions(), dialer)
+	return up.tlsNeg.dial(addr, up.clientTLSOptions(), dialer, ProxyHandshakeTimeout())
 }
 
 var tlsConfigForHost = defaultTLSConfigForHost

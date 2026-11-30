@@ -243,10 +243,15 @@ func requestViaProxyNoRetry(req *http.Request, mgr *UpstreamManager, router *Rou
 	}
 	resp, err := forwardRequest(req, up)
 	if err == nil {
+		mgr.markAlive(up)
 		key := routeCacheKeyFor(targetHost(req), "", sourceIP, names)
 		router.cache.SetProxy(key, up.Name, router.auto.CacheTTL)
+		return resp, nil
 	}
-	return resp, err
+	if IsNodeFailure(err) {
+		mgr.markPassiveFailure(up)
+	}
+	return nil, err
 }
 
 func requestAuto(req *http.Request, mgr *UpstreamManager, router *Router, decision RouteDecision, resetBody func(), sourceIP string) (*http.Response, error) {

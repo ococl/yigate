@@ -29,6 +29,17 @@ func TestDomainSetMatch(t *testing.T) {
 	}
 }
 
+func TestDomainSetRegexKeepsRegexSemantics(t *testing.T) {
+	s := newDomainSet()
+	s.add(1, `  ^site\Dtest$  `)
+	if !s.Match("site.test") {
+		t.Fatal("expected regex with \\D to match a dot")
+	}
+	if s.Match("site1test") {
+		t.Fatal("expected regex with \\D to reject a digit")
+	}
+}
+
 func TestDomainSetAddEmpty(t *testing.T) {
 	s := newDomainSet()
 	s.add(2, "")

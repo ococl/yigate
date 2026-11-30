@@ -94,8 +94,47 @@ func TestViaHTTPUpstream(t *testing.T) {
 		t.Fatalf("via http upstream: %v", err)
 	}
 	defer resp.Body.Close()
+	if up.ActiveConns() != 1 {
+		t.Fatalf("active conns = %d, want 1", up.ActiveConns())
+	}
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "via upstream" {
+		t.Fatalf("body = %q", body)
+	}
+	resp.Body.Close()
+	if up.ActiveConns() != 0 {
+		t.Fatalf("active conns after close = %d, want 0", up.ActiveConns())
+	}
+}
+
+func TestViaHTTPUpstreamResetsBodyDeadlineAfterHeaders(t *testing.T) {
+	t.Cleanup(resetTimeouts)
+	SetTimeouts(TimeoutConfig{HTTPExchange: Duration(300 * time.Millisecond)})
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		time.Sleep(200 * time.Millisecond)
+		w.Write([]byte("slow body"))
+	}))
+	defer proxy.Close()
+
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{Name: "slow", URL: proxy.URL}})
+	up := mgr.Select()
+	req := httptest.NewRequest("GET", "http://example.com/path", nil)
+	resp, err := viaHTTPUpstream(req, up)
+	if err != nil {
+		t.Fatalf("via http upstream: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read slow body: %v", err)
+	}
+	if string(body) != "slow body" {
 		t.Fatalf("body = %q", body)
 	}
 }

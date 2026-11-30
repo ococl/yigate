@@ -33,8 +33,16 @@ func TestRequestViaProxy(t *testing.T) {
 
 func TestRequestViaProxyNoRetry(t *testing.T) {
 	proxyAddr := startMockHTTPProxy(t)
-	mgr, _ := NewUpstreamManager([]UpstreamConfig{{Name: "http", URL: "http://" + proxyAddr}})
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{
+		Name:        "http",
+		URL:         "http://" + proxyAddr,
+		HealthCheck: HealthCheckConfig{SuccessThreshold: 2},
+	}})
 	router, _ := NewRouter(RoutingConfig{Final: ActionProxy}, DNSConfig{})
+	up := mgr.SelectForWithSourceIP(nil, "")
+	if up == nil {
+		t.Fatal("no upstream selected")
+	}
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("proxied"))
@@ -47,6 +55,46 @@ func TestRequestViaProxyNoRetry(t *testing.T) {
 		t.Fatalf("requestViaProxyNoRetry: %v", err)
 	}
 	defer resp.Body.Close()
+
+	mgr.mu.Lock()
+	successes := up.successes
+	mgr.mu.Unlock()
+	if successes != 1 {
+		t.Fatalf("successes = %d, want 1", successes)
+	}
+}
+
+func TestRequestViaProxyNoRetryMarksNodeFailure(t *testing.T) {
+	badLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	badAddr := badLn.Addr().String()
+	badLn.Close()
+
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{Name: "bad", URL: "http://" + badAddr}})
+	router, _ := NewRouter(RoutingConfig{Final: ActionProxy}, DNSConfig{})
+	up := mgr.SelectForWithSourceIP(nil, "")
+	if up == nil {
+		t.Fatal("no upstream selected")
+	}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("unreachable"))
+	}))
+	defer ts.Close()
+
+	req := httptest.NewRequest("GET", ts.URL+"/path", nil)
+	if _, err := requestViaProxyNoRetry(req, mgr, router, nil, ""); err == nil {
+		t.Fatal("expected forwarding failure")
+	}
+
+	mgr.mu.Lock()
+	failures := up.passiveFailures
+	mgr.mu.Unlock()
+	if failures != 1 {
+		t.Fatalf("passiveFailures = %d, want 1", failures)
+	}
 }
 
 func TestRequestAutoDirectFirst(t *testing.T) {

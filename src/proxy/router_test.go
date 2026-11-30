@@ -99,6 +99,9 @@ func TestNormalizeHelpers(t *testing.T) {
 	if normalizeDomainRuleValue("+.Example.COM.") != "example.com" {
 		t.Fatalf("normalizeDomainRuleValue failed: %q", normalizeDomainRuleValue("+.Example.COM."))
 	}
+	if normalizeDomainRuleValue("*.Example.COM.") != "example.com" {
+		t.Fatalf("normalizeDomainRuleValue wildcard failed: %q", normalizeDomainRuleValue("*.Example.COM."))
+	}
 	if normalizeGeoSiteCode(" geosite:cn ") != "CN" {
 		t.Fatalf("normalizeGeoSiteCode failed: %q", normalizeGeoSiteCode(" geosite:cn "))
 	}
@@ -110,6 +113,30 @@ func TestNormalizeHelpers(t *testing.T) {
 	}
 	if normalizeAction("DIRECT-FIRST") != ActionDirectFirst {
 		t.Fatalf("normalizeAction hyphen failed: %q", normalizeAction("DIRECT-FIRST"))
+	}
+}
+
+func TestRouterDecideNormalizedTargets(t *testing.T) {
+	r, err := NewRouter(RoutingConfig{
+		Final: ActionDirect,
+		Rules: []RouteRule{
+			{Type: "domain_suffix", Values: []string{"*.github.com"}, Action: ActionProxy},
+			{Type: "ip_cidr", Values: []string{"127.0.0.0/8"}, Action: ActionDeny},
+			{Type: "domain_regex", Values: []string{`  ^api\.example\.com$  `}, Action: ActionProxy},
+		},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"api.GitHub.com.:443", "api.example.com:80"} {
+		if got := r.Decide(target); got.Action != ActionProxy {
+			t.Fatalf("%q action = %q, want %q", target, got.Action, ActionProxy)
+		}
+	}
+	for _, target := range []string{"2130706433:80", "127.0.0.1.:80"} {
+		if got := r.Decide(target); got.Action != ActionDeny {
+			t.Fatalf("%q action = %q, want %q", target, got.Action, ActionDeny)
+		}
 	}
 }
 

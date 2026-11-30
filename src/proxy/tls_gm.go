@@ -497,20 +497,20 @@ func (n *tlsNegotiator) state() (string, time.Time) {
 }
 
 // dial 按协议建立到 addr 的 TLS/TLCP 连接。
-func (n *tlsNegotiator) dial(addr string, o ClientTLSOptions, dialer *net.Dialer) (net.Conn, error) {
+func (n *tlsNegotiator) dial(addr string, o ClientTLSOptions, dialer *net.Dialer, handshakeTimeout time.Duration) (net.Conn, error) {
 	switch NormalizeTLSProtocol(o.Protocol) {
 	case TLSProtocolGM:
-		return dialTLCP(dialer, addr, o)
+		return dialTLCP(dialer, addr, o, handshakeTimeout)
 	case TLSProtocolTLS:
-		return dialStandardTLS(dialer, addr, o)
+		return dialStandardTLS(dialer, addr, o, handshakeTimeout)
 	}
 
 	memorized, downgradeUntil := n.state()
 	if memorized == TLSProtocolTLS && time.Now().Before(downgradeUntil) {
-		return dialStandardTLS(dialer, addr, o)
+		return dialStandardTLS(dialer, addr, o, handshakeTimeout)
 	}
 
-	conn, gmErr := dialTLCP(dialer, addr, o)
+	conn, gmErr := dialTLCP(dialer, addr, o, handshakeTimeout)
 	if gmErr == nil {
 		n.remember(TLSProtocolGM, time.Time{})
 		return conn, nil
@@ -520,7 +520,7 @@ func (n *tlsNegotiator) dial(addr string, o ClientTLSOptions, dialer *net.Dialer
 		return nil, gmErr
 	}
 
-	conn, tlsErr := dialStandardTLS(dialer, addr, o)
+	conn, tlsErr := dialStandardTLS(dialer, addr, o, handshakeTimeout)
 	if tlsErr != nil {
 		return nil, fmt.Errorf("tlcp handshake failed (%v); tls handshake failed: %w", gmErr, tlsErr)
 	}
@@ -528,18 +528,52 @@ func (n *tlsNegotiator) dial(addr string, o ClientTLSOptions, dialer *net.Dialer
 	return conn, nil
 }
 
-func dialTLCP(dialer *net.Dialer, addr string, o ClientTLSOptions) (net.Conn, error) {
+func dialTLCP(dialer *net.Dialer, addr string, o ClientTLSOptions, handshakeTimeout time.Duration) (net.Conn, error) {
 	cfg, err := o.buildTLCPConfig(addr)
 	if err != nil {
 		return nil, err
 	}
-	return tlcp.DialWithDialer(dialer, "tcp", addr, cfg)
+	raw, err := dialer.Dial("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := setConnDeadline(raw, handshakeTimeout); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	conn := tlcp.Client(raw, cfg)
+	if err := conn.Handshake(); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
-func dialStandardTLS(dialer *net.Dialer, addr string, o ClientTLSOptions) (net.Conn, error) {
+func dialStandardTLS(dialer *net.Dialer, addr string, o ClientTLSOptions, handshakeTimeout time.Duration) (net.Conn, error) {
 	cfg, err := o.buildStandardConfig(addr)
 	if err != nil {
 		return nil, err
 	}
-	return tls.DialWithDialer(dialer, "tcp", addr, cfg)
+	raw, err := dialer.Dial("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := setConnDeadline(raw, handshakeTimeout); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	conn := tls.Client(raw, cfg)
+	if err := conn.Handshake(); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }

@@ -26,7 +26,7 @@ type ConfigEditor interface {
 
 	// ListRules 返回当前路由规则列表。
 	ListRules() []RouteRule
-	// AddRule 在末尾添加路由规则并持久化。
+	// AddRule 添加路由规则并持久化；有 match 兜底规则时插到它前面。
 	AddRule(rule RouteRule) error
 	// UpdateRule 按索引更新路由规则并持久化。
 	UpdateRule(index int, rule RouteRule) error

@@ -29,6 +29,11 @@ func requestViaSocks5H(req *http.Request, mgr *UpstreamManager, router *Router, 
 		conn.Close()
 		return nil, err
 	}
+	if err := setConnDeadline(conn, HTTPExchangeTimeout()); err != nil {
+		resp.Body.Close()
+		conn.Close()
+		return nil, err
+	}
 	resp.Body = &responseBody{ReadCloser: resp.Body, conn: conn}
 	return resp, nil
 }
@@ -95,7 +100,7 @@ func viaHTTPUpstream(req *http.Request, up *Upstream) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn := tagUpstream(rawConn, up.Name)
+	conn := tagUpstream(up.trackConn(rawConn), up.Name)
 	if err := setConnDeadline(conn, HTTPExchangeTimeout()); err != nil {
 		conn.Close()
 		return nil, err
@@ -106,6 +111,11 @@ func viaHTTPUpstream(req *http.Request, up *Upstream) (*http.Response, error) {
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
 	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if err := setConnDeadline(conn, HTTPExchangeTimeout()); err != nil {
+		resp.Body.Close()
 		conn.Close()
 		return nil, err
 	}
@@ -133,6 +143,11 @@ func viaSOCKS5Upstream(req *http.Request, up *Upstream) (*http.Response, error) 
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
 	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if err := setConnDeadline(conn, HTTPExchangeTimeout()); err != nil {
+		resp.Body.Close()
 		conn.Close()
 		return nil, err
 	}

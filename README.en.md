@@ -179,7 +179,7 @@ Traffic details are stored in `traffic.json` next to the configuration file (mod
 | `GET /api/v1/traffic` | Traffic statistics snapshot (`enabled` reports the audit switch) |
 | `GET/POST /api/v1/config/upstreams` | List / add upstreams (including health-check settings and the `enabled` switch) |
 | `PUT/DELETE /api/v1/config/upstreams/{name}` | Update / delete an upstream (partial update: omitted fields keep their values; `enabled=false` pauses scheduling and health checks) |
-| `GET/POST /api/v1/config/rules` | List / append routing rules |
+| `GET/POST /api/v1/config/rules` | List / add routing rules (inserted before the `match` catch-all when present) |
 | `PUT /api/v1/config/rules` | Replace all routing rules atomically (single validation, write and hot reload) |
 | `POST /api/v1/config/rules/batch-toggle` | Bulk enable/disable rules (single write) |
 | `PUT /api/v1/config/rules/{index}` | Update a routing rule (including the `disabled` switch) |

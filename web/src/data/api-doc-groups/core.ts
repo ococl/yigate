@@ -608,7 +608,7 @@ yigate_connections_total 12345
         path: '/api/v1/config/rules',
         summary: '添加路由规则',
         description:
-          '在规则列表末尾追加一条路由规则。支持的规则类型：domain、domain_suffix、domain_keyword、domain_regex、ip_cidr、geosite、match。支持的动作：direct（只直连）、proxy（只走上游）、direct_first（直连优先）、proxy_first（代理优先）、auto（沿用全局 auto_mode）、deny（拒绝，match 类型不可用）。',
+          '添加一条路由规则；已有 match 兜底规则时插到它前面，避免新规则被遮蔽。支持的规则类型：domain、domain_suffix、domain_keyword、domain_regex、ip_cidr、geosite、match。支持的动作：direct（只直连）、proxy（只走上游）、direct_first（直连优先）、proxy_first（代理优先）、auto（沿用全局 auto_mode）、deny（拒绝，match 类型不可用）。',
         auth: true,
         authNote: '当 management_auth_token 非空时需要认证',
         params: [],

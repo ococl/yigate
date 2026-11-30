@@ -334,7 +334,7 @@ func TestNegotiatorAutoFallsBackAndRemembers(t *testing.T) {
 	neg := &tlsNegotiator{}
 	opts := ClientTLSOptions{Protocol: TLSProtocolAuto, InsecureSkipVerify: true}
 	for i := 0; i < 2; i++ {
-		conn, err := neg.dial(tlsLn.Addr().String(), opts, gmClientDialer())
+		conn, err := neg.dial(tlsLn.Addr().String(), opts, gmClientDialer(), 5*time.Second)
 		if err != nil {
 			t.Fatalf("auto dial #%d: %v", i, err)
 		}
@@ -346,7 +346,7 @@ func TestNegotiatorAutoFallsBackAndRemembers(t *testing.T) {
 
 	// gm 模式不做降级：连标准 TLS 服务端必须失败。
 	gmOnly := &tlsNegotiator{}
-	if conn, err := gmOnly.dial(tlsLn.Addr().String(), ClientTLSOptions{Protocol: TLSProtocolGM, InsecureSkipVerify: true}, gmClientDialer()); err == nil {
+	if conn, err := gmOnly.dial(tlsLn.Addr().String(), ClientTLSOptions{Protocol: TLSProtocolGM, InsecureSkipVerify: true}, gmClientDialer(), 5*time.Second); err == nil {
 		_ = conn.Close()
 		t.Fatal("gm-only negotiation must not fall back to standard TLS")
 	}
@@ -375,7 +375,7 @@ func TestNegotiatorAutoRemembersGM(t *testing.T) {
 	}
 	neg := &tlsNegotiator{}
 	opts := ClientTLSOptions{Protocol: TLSProtocolAuto, CAFile: caFile, ServerName: "localhost"}
-	conn, err := neg.dial(addr, opts, gmClientDialer())
+	conn, err := neg.dial(addr, opts, gmClientDialer(), 5*time.Second)
 	if err != nil {
 		t.Fatalf("auto dial gm server: %v", err)
 	}

@@ -334,6 +334,10 @@ func compileRouteRule(rule RouteRule) (compiledRouteRule, error) {
 		}
 	case "domain_regex":
 		for _, v := range rule.Values {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				continue
+			}
 			re, err := regexp.Compile(v)
 			if err != nil {
 				return compiledRouteRule{}, fmt.Errorf("compile regex %q: %w", v, err)
@@ -362,7 +366,7 @@ func (r *Router) Decide(target string) RouteDecision {
 		return RouteDecision{Action: ActionAuto}
 	}
 	host := normalizeTargetHost(target)
-	ip := net.ParseIP(host)
+	ip := parseIPLiteral(host)
 	for _, rule := range r.rules {
 		if rule.match(host, ip, r.geoSite) {
 			MetricInc("yigate_routing_decisions_total", "action="+rule.decision.Action)
@@ -657,14 +661,18 @@ func routeCacheKeyFor(target, mode, sourceIP string, upstreams []string) string 
 	return base + "|" + mode + "|" + sourceIP + "|" + strings.Join(names, ",")
 }
 
+// normalizeHost 统一 host 的可比较形式：去括号/空白、转小写并去掉 DNS 尾点。
+func normalizeHost(host string) string {
+	host = strings.Trim(strings.ToLower(host), "[] ")
+	return strings.TrimSuffix(host, ".")
+}
+
 func normalizeTargetHost(target string) string {
 	host := target
 	if h, _, err := net.SplitHostPort(target); err == nil {
 		host = h
 	}
-	host = strings.Trim(strings.ToLower(host), "[] ")
-	host = strings.TrimSuffix(host, ".")
-	return host
+	return normalizeHost(host)
 }
 
 func normalizeRuleType(v string) string {
@@ -728,6 +736,7 @@ func normalizeIPPrecedence(v string) string {
 
 func normalizeDomainRuleValue(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
+	v = strings.TrimPrefix(v, "*.")
 	v = strings.TrimPrefix(v, "+.")
 	v = strings.TrimPrefix(v, ".")
 	v = strings.TrimSuffix(v, ".")

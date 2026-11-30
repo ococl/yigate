@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bufio"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -369,14 +368,14 @@ func (m *UpstreamManager) check(u *Upstream) bool {
 func checkTLSUpstream(u *Upstream, addr string, timeout time.Duration) bool {
 	dialer := &net.Dialer{Timeout: timeout}
 	if u == nil {
-		conn, err := tls.DialWithDialer(dialer, "tcp", addr, tlsConfigForHost(addr))
+		conn, err := dialStandardTLS(dialer, addr, ClientTLSOptions{Protocol: TLSProtocolTLS}, timeout)
 		if err != nil {
 			return false
 		}
 		_ = conn.Close()
 		return true
 	}
-	conn, err := u.tlsNeg.dial(addr, u.clientTLSOptions(), dialer)
+	conn, err := u.tlsNeg.dial(addr, u.clientTLSOptions(), dialer, timeout)
 	if err != nil {
 		return false
 	}

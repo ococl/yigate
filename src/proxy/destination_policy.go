@@ -88,6 +88,7 @@ func mustCIDR(s string) *net.IPNet {
 // 字面量（十进制整数、十六进制、八进制及 a.b / a.b.c 简写）。这类写法若被
 // 当成域名放行，会在解析后指向回环/内网地址，形成 SSRF 绕过。
 func parseIPLiteral(host string) net.IP {
+	host = normalizeHost(host)
 	if ip := net.ParseIP(host); ip != nil {
 		return ip
 	}
@@ -214,9 +215,7 @@ func toPortSet(field string, ports []int) (map[int]struct{}, error) {
 func normalizeDomains(values []string) []string {
 	out := make([]string, 0, len(values))
 	for _, v := range values {
-		v = strings.ToLower(strings.TrimSpace(v))
-		v = strings.TrimPrefix(v, ".")
-		v = strings.TrimSuffix(v, ".")
+		v = normalizeDomainRuleValue(v)
 		if v != "" {
 			out = append(out, v)
 		}
@@ -241,7 +240,7 @@ func (p *DestinationPolicy) Check(host string, port int, ip net.IP) error {
 	if p == nil {
 		return nil
 	}
-	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	host = normalizeHost(host)
 	literal := parseIPLiteral(host)
 	if ip == nil {
 		ip = literal

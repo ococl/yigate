@@ -79,6 +79,17 @@ func newDomainSet() *DomainSet {
 }
 
 func (s *DomainSet) add(typ int, value string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	if typ == 1 { // Regex：保留大小写与正则语义，不能按域名改写。
+		re, err := regexp.Compile(value)
+		if err == nil {
+			s.regex = append(s.regex, re)
+		}
+		return
+	}
 	value = normalizeDomainRuleValue(value)
 	if value == "" {
 		return
@@ -86,11 +97,6 @@ func (s *DomainSet) add(typ int, value string) {
 	switch typ {
 	case 0: // Plain
 		s.keyword = append(s.keyword, value)
-	case 1: // Regex
-		re, err := regexp.Compile(value)
-		if err == nil {
-			s.regex = append(s.regex, re)
-		}
 	case 2: // Domain
 		s.suffix[value] = struct{}{}
 	case 3: // Full

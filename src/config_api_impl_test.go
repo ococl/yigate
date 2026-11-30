@@ -211,6 +211,43 @@ routing:
 	}
 }
 
+func TestConfigEditorAddRuleBeforeCatchAll(t *testing.T) {
+	editor, _ := newTestConfigEditor(t, `listen: "127.0.0.1:0"
+upstreams:
+  - name: "up1"
+    url: "socks5://host1:1080"
+routing:
+  final: auto
+  rules:
+    - type: geosite
+      values: ["CN"]
+      action: direct_first
+    - type: match
+      action: direct_first
+`)
+
+	err := editor.AddRule(proxy.RouteRule{
+		Type:      "domain_suffix",
+		Values:    []string{"new.com"},
+		Action:    "proxy",
+		Upstreams: []string{"up1"},
+	})
+	if err != nil {
+		t.Fatalf("AddRule: %v", err)
+	}
+
+	rules := editor.ListRules()
+	if len(rules) != 3 {
+		t.Fatalf("rules = %d, want 3: %#v", len(rules), rules)
+	}
+	if rules[1].Type != "domain_suffix" || len(rules[1].Values) != 1 || rules[1].Values[0] != "new.com" {
+		t.Fatalf("new rule should precede catch-all, got %#v", rules)
+	}
+	if rules[2].Type != "match" {
+		t.Fatalf("catch-all should remain last, got %#v", rules)
+	}
+}
+
 func TestConfigEditorReplaceRules(t *testing.T) {
 	editor, cfgPath := newTestConfigEditor(t, `listen: "127.0.0.1:0"
 upstreams:

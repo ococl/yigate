@@ -363,7 +363,9 @@ func TestIPv6NormalizeTargetHost(t *testing.T) {
 		{"::1", "::1"},
 		{"[FE80::1]:443", "fe80::1"},
 		{"192.168.1.1:443", "192.168.1.1"},
+		{"127.0.0.1.:80", "127.0.0.1"},
 		{"example.com:443", "example.com"},
+		{"example.com.:443", "example.com"},
 	}
 	for _, tt := range tests {
 		got := normalizeTargetHost(tt.input)

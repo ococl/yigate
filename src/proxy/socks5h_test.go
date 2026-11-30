@@ -25,11 +25,15 @@ func TestDialSocks5H(t *testing.T) {
 	}
 
 	target := startMockTarget(t)
+	up := mgr.Select()
 	conn, err := router.DialSocks5H(target, mgr)
 	if err != nil {
 		t.Fatalf("DialSocks5H: %v", err)
 	}
 	defer conn.Close()
+	if up.ActiveConns() != 1 {
+		t.Fatalf("active conns = %d, want 1", up.ActiveConns())
+	}
 
 	if _, err := conn.Write([]byte("hi")); err != nil {
 		t.Fatal(err)

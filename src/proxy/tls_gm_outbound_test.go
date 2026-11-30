@@ -3,6 +3,7 @@ package proxy
 import (
 	"crypto/x509"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -175,5 +176,81 @@ func TestOutboundAutoConcurrentMixedUpstreams(t *testing.T) {
 		if got, _ := tg.up.tlsNeg.state(); got != tg.want {
 			t.Errorf("%s negotiated %q, want %q", tg.name, got, tg.want)
 		}
+	}
+}
+
+func TestHTTPSUpstreamHandshakeUsesHandshakeTimeout(t *testing.T) {
+	t.Cleanup(resetTimeouts)
+	SetTimeouts(TimeoutConfig{
+		Dial:      Duration(5 * time.Second),
+		Handshake: Duration(120 * time.Millisecond),
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			defer conn.Close()
+			time.Sleep(time.Second)
+		}
+	}()
+
+	u, err := url.Parse("https://" + ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := &Upstream{
+		Name:          "slow-tls",
+		URL:           u,
+		Types:         []string{"https"},
+		TLSProtocol:   TLSProtocolTLS,
+		TLSServerName: "localhost",
+		tlsNeg:        &tlsNegotiator{},
+	}
+
+	start := time.Now()
+	conn, err := dialProxyConnWith(up, u, ProxyDialTimeout())
+	if err == nil {
+		conn.Close()
+		t.Fatal("expected handshake timeout")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("handshake took %v, want handshake timeout to bound it", elapsed)
+	}
+}
+
+func TestCheckTLSUpstreamRespectsProbeTimeout(t *testing.T) {
+	t.Cleanup(resetTimeouts)
+	SetTimeouts(TimeoutConfig{Handshake: Duration(5 * time.Second)})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			defer conn.Close()
+			time.Sleep(time.Second)
+		}
+	}()
+
+	up := &Upstream{
+		Name:          "slow-probe",
+		TLSProtocol:   TLSProtocolTLS,
+		TLSServerName: "localhost",
+		tlsNeg:        &tlsNegotiator{},
+	}
+	start := time.Now()
+	if checkTLSUpstream(up, ln.Addr().String(), 120*time.Millisecond) {
+		t.Fatal("expected slow TLS probe to fail")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("TLS probe took %v, want probe timeout to bound it", elapsed)
 	}
 }
