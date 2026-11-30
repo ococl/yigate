@@ -2,10 +2,13 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -154,11 +157,28 @@ func TestRequestViaProxyNoRetry(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
+	// 只拿到响应头时不能记账：流式请求的响应体可能中途断开且无法重试。
 	mgr.mu.Lock()
 	successes := up.successes
 	mgr.mu.Unlock()
+	if successes != 0 {
+		t.Fatalf("successes = %d after headers, want 0", successes)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if string(body) != "proxied" {
+		t.Fatalf("body = %q", body)
+	}
+	finishStreamedExchange(mgr, resp, nil)
+
+	mgr.mu.Lock()
+	successes = up.successes
+	mgr.mu.Unlock()
 	if successes != 1 {
-		t.Fatalf("successes = %d, want 1", successes)
+		t.Fatalf("successes = %d after body, want 1", successes)
 	}
 }
 
@@ -305,8 +325,111 @@ func TestIsTargetError(t *testing.T) {
 	}
 }
 
+// 流式请求响应体中途断开（上游侧故障）必须计入被动失败：
+// 若沿用"收到响应头即成功"的旧语义，失败会被清零，节点永远摘不掉。
+func TestFinishStreamedExchangeCountsUpstreamAbort(t *testing.T) {
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{Name: "up1", URL: "http://127.0.0.1:1"}})
+	up := mgr.byName["up1"]
+
+	resp := &http.Response{
+		Body: &responseBody{
+			ReadCloser: io.NopCloser(bytes.NewReader(nil)),
+			conn:       taggedTestConn("up1"),
+			err:        io.ErrUnexpectedEOF,
+		},
+	}
+	finishStreamedExchange(mgr, resp, nil)
+
+	mgr.mu.Lock()
+	passive := up.passiveFailures
+	successes := up.successes
+	mgr.mu.Unlock()
+	if passive != 1 {
+		t.Fatalf("passiveFailures = %d, want 1", passive)
+	}
+	if successes != 0 {
+		t.Fatalf("successes = %d, want 0", successes)
+	}
+}
+
+// 读超时这类无法归因到节点的失败不应计入，避免把慢目标误判为上游故障。
+func TestFinishStreamedExchangeIgnoresUnattributableError(t *testing.T) {
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{Name: "up1", URL: "http://127.0.0.1:1"}})
+	up := mgr.byName["up1"]
+
+	resp := &http.Response{
+		Body: &responseBody{
+			ReadCloser: io.NopCloser(bytes.NewReader(nil)),
+			conn:       taggedTestConn("up1"),
+			err:        os.ErrDeadlineExceeded,
+		},
+	}
+	finishStreamedExchange(mgr, resp, nil)
+
+	mgr.mu.Lock()
+	passive := up.passiveFailures
+	mgr.mu.Unlock()
+	if passive != 0 {
+		t.Fatalf("passiveFailures = %d, want 0", passive)
+	}
+}
+
+// 响应体完整但写回客户端失败时，不记成功也不记失败。
+func TestFinishStreamedExchangeSkipsOnClientWriteError(t *testing.T) {
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{Name: "up1", URL: "http://127.0.0.1:1"}})
+	up := mgr.byName["up1"]
+
+	resp := &http.Response{
+		Body: &responseBody{ReadCloser: io.NopCloser(bytes.NewReader(nil)), conn: taggedTestConn("up1"), eof: true},
+	}
+	finishStreamedExchange(mgr, resp, errors.New("client gone"))
+
+	mgr.mu.Lock()
+	successes := up.successes
+	passive := up.passiveFailures
+	mgr.mu.Unlock()
+	if successes != 0 || passive != 0 {
+		t.Fatalf("successes = %d passiveFailures = %d, want both 0", successes, passive)
+	}
+}
+
+// 响应体完整且写回客户端成功时计入一次成功：累积的被动失败应被清零。
+func TestFinishStreamedExchangeCountsCompleteTransfer(t *testing.T) {
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{
+		Name:        "up1",
+		URL:         "http://127.0.0.1:1",
+		HealthCheck: HealthCheckConfig{SuccessThreshold: 2},
+	}})
+	up := mgr.byName["up1"]
+	up.passiveFailures = 3
+
+	resp := &http.Response{
+		Body: &responseBody{ReadCloser: io.NopCloser(bytes.NewReader(nil)), conn: taggedTestConn("up1"), eof: true},
+	}
+	finishStreamedExchange(mgr, resp, nil)
+
+	mgr.mu.Lock()
+	successes := up.successes
+	passive := up.passiveFailures
+	mgr.mu.Unlock()
+	if successes != 1 {
+		t.Fatalf("successes = %d, want 1", successes)
+	}
+	if passive != 0 {
+		t.Fatalf("passiveFailures = %d, want 0", passive)
+	}
+}
+
 func errorFor(msg string) error {
 	return &mockError{msg}
+}
+
+// taggedTestConn 返回一个带上游名称标记、但不真正读写的连接，
+// 供只关心上游名解析的记账测试使用。
+func taggedTestConn(name string) net.Conn {
+	client, server := net.Pipe()
+	_ = client.Close()
+	return tagUpstream(server, name)
 }
 
 type mockError struct{ msg string }

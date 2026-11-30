@@ -1033,6 +1033,10 @@ func (m *UpstreamManager) markProbeFailure(up *Upstream) {
 func (m *UpstreamManager) markPassiveFailure(up *Upstream) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.markPassiveFailureLocked(up)
+}
+
+func (m *UpstreamManager) markPassiveFailureLocked(up *Upstream) {
 	if up == nil || up.dead {
 		return
 	}
@@ -1070,6 +1074,28 @@ func (m *UpstreamManager) markAlive(up *Upstream) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.markAliveLocked(up)
+}
+
+// markAliveByName 按上游名称记录一次成功。
+// 流式请求在传输结束时只持有连接上的上游名称（Upstream 对象可能已被热加载替换），
+// 因此按名称解析到当前对象再记账。
+func (m *UpstreamManager) markAliveByName(name string) {
+	if m == nil || name == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.markAliveLocked(m.byName[name])
+}
+
+// markPassiveFailureByName 按上游名称记录一次业务失败，语义同 markPassiveFailure。
+func (m *UpstreamManager) markPassiveFailureByName(name string) {
+	if m == nil || name == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.markPassiveFailureLocked(m.byName[name])
 }
 
 // beginProbe 为到期的 open 上游获取单飞探测租约。

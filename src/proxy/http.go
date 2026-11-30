@@ -14,12 +14,24 @@ type responseBody struct {
 	io.ReadCloser
 	conn  net.Conn
 	bytes int64
+	// eof 表示上游已完整给出响应体；err 记录中途读失败的原因。
+	// 二者用于流式请求的结束态记账：流式请求无法重放请求体，只有整段
+	// 传输结束后才能判断这次交互是否真的成功。
+	eof bool
+	err error
 }
 
-// Read 统计响应体字节数，用于流量审计。
+// Read 统计响应体字节数，用于流量审计，并记录本次传输的结束状态。
 func (b *responseBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	b.bytes += int64(n)
+	switch {
+	case err == nil:
+	case errors.Is(err, io.EOF):
+		b.eof = true
+	default:
+		b.err = err
+	}
 	return n, err
 }
 

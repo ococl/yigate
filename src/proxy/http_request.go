@@ -187,8 +187,10 @@ func handleStreamedRequest(client net.Conn, req *http.Request, mgr *UpstreamMana
 				Logger().Warnw("set streamed response deadline failed", "error", err)
 				return false
 			}
-			if err := resp.Write(client); err != nil {
-				Logger().Warnw("write streamed response to client failed", "error", err)
+			writeErr := resp.Write(client)
+			finishStreamedExchange(mgr, resp, writeErr)
+			if writeErr != nil {
+				Logger().Warnw("write streamed response to client failed", "error", writeErr)
 				return false
 			}
 			recordHTTPTraffic(user, req, resp, req.ContentLength)
@@ -230,12 +232,50 @@ func handleStreamedRequest(client net.Conn, req *http.Request, mgr *UpstreamMana
 		Logger().Warnw("set streamed response deadline failed", "error", err)
 		return false
 	}
-	if err := resp.Write(client); err != nil {
-		Logger().Warnw("write streamed response to client failed", "error", err)
+	writeErr := resp.Write(client)
+	finishStreamedExchange(mgr, resp, writeErr)
+	if writeErr != nil {
+		Logger().Warnw("write streamed response to client failed", "error", writeErr)
 		return false
 	}
 	recordHTTPTraffic(user, req, resp, req.ContentLength)
 	return !req.Close
+}
+
+// finishStreamedExchange 在流式响应传输结束后为这次交互记账一次。
+//
+// 流式请求的请求体不可重放，因此无法像缓冲请求那样换节点重试，也就没有
+// "重试成功" 这类结果可以抹平失败；只能在整段传输真正结束后判定成败：
+//   - 上游中途读失败：若错误明确指向上游（连接重置、TLS 记录层损坏、
+//     声明长度后提前关闭）则计入被动失败，否则（目标侧重置、读超时）
+//     无法归因到节点，不做记账；
+//   - 上游响应体完整、写回客户端也无错：成功，清零该节点的被动失败计数；
+//   - 仅写回客户端失败：上游数据是完整的，但这次交互对客户端无效，
+//     不记成功也不记失败。
+//
+// writeErr 是写回客户端的错误；resp 必须由 responseBody 包装才会带上结束状态。
+func finishStreamedExchange(mgr *UpstreamManager, resp *http.Response, writeErr error) {
+	if mgr == nil || resp == nil {
+		return
+	}
+	rb, ok := resp.Body.(*responseBody)
+	if !ok {
+		return
+	}
+	name := upstreamNameOf(rb.conn)
+	if name == "" {
+		// 直连：不属于任何上游节点的健康状态。
+		return
+	}
+	if rb.err != nil {
+		if isUpstreamStreamFailure(rb.err) {
+			mgr.markPassiveFailureByName(name)
+		}
+		return
+	}
+	if writeErr == nil {
+		mgr.markAliveByName(name)
+	}
 }
 
 func requestViaProxyNoRetry(req *http.Request, mgr *UpstreamManager, router *Router, names []string, sourceIP string) (*http.Response, error) {
@@ -245,7 +285,9 @@ func requestViaProxyNoRetry(req *http.Request, mgr *UpstreamManager, router *Rou
 	}
 	resp, err := forwardRequest(req, up)
 	if err == nil {
-		mgr.markAlive(up)
+		// 此处只拿到响应头，还不能判定这次交互成功：流式请求的响应体可能
+		// 中途断开，届时无法换节点重试。成功/失败统一在传输结束后由
+		// finishStreamedExchange 记账，避免中途断流被"收到响应头"抹平。
 		key := routeCacheKeyFor(targetHost(req), "", sourceIP, names)
 		router.cache.SetProxy(key, up.Name, router.auto.CacheTTL)
 		return resp, nil

@@ -219,6 +219,7 @@ cd web && YIGATE_E2E_BIN="$PWD/../build/yigate-e2e" npm run test:e2e
 - `destination_policy` 支持 `protect_private`（默认 true）、`default_action`、`allow/deny_cidrs`、`allow/deny_domains`、`allow/deny_ports`。
 - `timeouts` 中 0 表示使用内置默认值（热加载时会把旧值重置为默认）。
 - `check_interval` 为 0 表示停止周期性健康检查。
+- 流式 HTTP 请求（chunked / 超大 body）因请求体不可重放而不跨上游重试；健康状态只在整段响应传输结束后按结果记账：上游中途断流属于节点级故障时计入被动失败，读超时/目标侧重置等无法归因的错误不计入，避免"收到响应头即成功"掩盖中途失败。
 - `log` 支持级别、格式、输出与轮转参数（`log.file` 相对启动工作目录）。
 - `traffic_audit.enabled` 启用流量审计与配额。
 - `tproxy.enabled` 启用透明代理（仅 Linux），支持 `redirect`/`tproxy` 两种模式（大小写不敏感）。

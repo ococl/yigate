@@ -1,9 +1,12 @@
 package proxy
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"syscall"
 )
 
 // ErrorCategory 表示拨号错误的归因类别。
@@ -110,6 +113,30 @@ func IsTargetError(err error) bool {
 		return de.Category == ErrCategoryTarget
 	}
 	return false
+}
+
+// isUpstreamStreamFailure 判断流式响应体的中途读失败是否可归因于上游节点。
+//
+// 与 IsNodeFailure 的区别：那里只认握手阶段（dial/tls/auth/handshake）的失败，
+// 因为此时还未开始传输数据；而流式响应已经拿到响应头，中途断流可能是
+// 上游自身崩溃/被重置，也可能是上游到目标的链路抖动。沿用同样的保守口径：
+// 只有连接被重置、TLS 记录层损坏这类明确指向"上游这条连接坏了"的错误才计入，
+// 目标侧重置（ECONNRESET 无法区分方向）、读超时（可能只是慢）一律不记账。
+func isUpstreamStreamFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	// TLS 记录层损坏：到上游（或上游到目标的）加密通道已经不可恢复。
+	var recordErr tls.RecordHeaderError
+	if errors.As(err, &recordErr) {
+		return true
+	}
+	// 上游主动断开或连接被重置：说明这条到上游的连接已经不可用。
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	// 上游在已声明长度的响应体中途关闭，属于上游侧数据不完整。
+	return errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // IsCapabilityError 判断错误是否归因于上游能力不支持。
