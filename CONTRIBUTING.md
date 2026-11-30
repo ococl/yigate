@@ -95,17 +95,33 @@ CNB 的各条流水线通过 `scripts/check-release-gates.sh`、`scripts/check-r
 | 门禁 | CNB PR | CNB Beta | CNB 正式 |
 | --- | --- | --- | --- |
 | `go vet` / `go test` / `-race` | 是 | 是 | 是 |
+| `gofmt`（`scripts/check-gofmt.sh`） | 是 | 否 | 是 |
 | `golangci-lint` / `govulncheck` | lint | 否（漏洞扫描由正式流水线承担） | 是 |
 | 前端 `type-check` / `npm audit` / `vitest` | 是 | 是 | 是 |
 | Playwright E2E | 否 | 否（仅本地 `make web-e2e`） | 否（仅本地 `make web-e2e`） |
 | 发布门禁（版本/工作区/tag） | 否 | 是 | 是 |
 | 配置安全 / 平台清单 / SBOM | 前两者 | 前两者 | 全量 |
+| 镜像可复用性 + 启动冒烟 | — | 是 | 是 |
 | 同步到 GitHub 镜像 | 否 | 仅代码 | 代码 + 标签 + Release + 附件 |
 
 正式发布执行 `scripts/release.sh` 或 `.cnb.yml` 的 `v*` 流水线，二者共用发布门禁：
 版本号格式、工作区干净、以及正式版 `v<version>` tag 必须指向 HEAD。
 平台清单的唯一权威来源是 `scripts/platforms.sh`，`ci.yml` 与 `build.ps1` 由
 `check-platforms-sync.sh` 校验一致性，新增平台时三处需同步修改。
+
+镜像环节另有两道检查，都直接决定是否能发布：
+
+- `scripts/check-image-source.sh`：`prebuilt` 阶段是 `COPY build/yigate-linux-amd64`
+  而非重新编译，若 `ci-build.sh` 本次没产出该文件（例如平台清单不含 `linux/amd64`），
+  `build/` 里会残留上次的二进制，`docker build` 会静默把它打进镜像。该脚本比对
+  `build/.image-source` 版本戳与实际二进制的 `--version` 输出，不一致直接失败。
+- `scripts/check-image-smoke.sh`：起一个临时容器（只读根 + tmpfs 挂载 data/logs），
+  轮询匿名 `/health` 直到返回 `UP`，超时或容器退出即失败。冒烟在 `docker push`
+  之前执行，启动不了的镜像不会进入仓库。
+
+镜像的 OCI 标签（`org.opencontainers.image.*`）由 `docker build --build-arg` 注入；
+`Dockerfile` 里的 `ARG` 默认值是 `dev`/`unknown`，不传会导致标签与镜像内二进制版本
+不一致。新增发布任务时不要漏掉这三个 build-arg。
 
 ## PR 流程
 

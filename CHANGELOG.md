@@ -5,6 +5,57 @@
 
 ## [Unreleased]
 
+## [0.8.0-beta4] - 2026-11-30
+
+### Fixed
+
+- 健康状态记账改为在**传输结束后**判定，缓冲与流式路径统一：此前拿到响应头就记
+  `markAlive`，上游声明 `Content-Length` 后提前断开时会把已累积的被动失败清零，
+  持续断流的节点无法被健康检查摘除。`finishStreamedExchange` 更名为 `finishExchange`，
+  两条路径共用。
+- 域名做 IDN/punycode 双向规范化，覆盖规则匹配、拨号、DNS 解析与流量审计键。
+  此前只有拨号路径转 ASCII，Unicode 主机名直连 DNS 会得到 `no such host`；
+  同一站点以 `例子.中国` 与 punycode 两种写法出现时，还会被拆成两个配额桶。
+- SOCKS5 BIND 级联中继补上审计键的目标主机，此前级联 BIND 的流量全部记到空目标桶。
+- `domain_regex` 含非 ASCII 字符时在加载期显式拒绝。主机名按 punycode 匹配，
+  Unicode 正则永远不命中，属于静默失效。
+- 拒绝非前缀通配符（如 `ex*.ample.com`），避免规则保存成功却永远不匹配。
+- 客户端在握手阶段自行断开（端口探测、健康检查、半开连接）不再记 `warn`，
+  降为 `debug`。此前线上 11 天累积 2.8 万条 `socks5 request failed: EOF`，占全部
+  日志的 99%，把真正的告警淹没；协议错误仍记 `warn`。
+- SOCKS5 重试粘滞、连接/探测计数偏差，热加载监听失败未回滚、Shutdown 竞态，
+  启动阶段监听注册表与配置应用失败后的后台恢复循环残留。
+- 修正 `domain` 通配语义与 geosite 单条规则降级：单个 code 缺失只忽略该条规则，
+  整体 GeoSite 数据缺失仍按降级放行处理（代理不做防火墙）。
+- `direct` 规则被 socks5h 与路由缓存绕过、HTTP 普通请求忽略 `deny` 规则、
+  `singleflight` 与缓存键维度串扰等规则绕过问题。
+
+### Added
+
+- 默认种子规则优化，修复 GeoSite 首次启动的下载延迟。
+- 多条健康检查、上游优先级与权重相关的回归测试；覆盖率门禁维持在 70%（当前 72.5%）。
+
+### Changed
+
+- 仪表盘「路由/管理就绪」卡片改为实时网速；全站时间格式统一为 `yyyy-MM-dd HH:mm:ss`。
+- 前后端依赖更新至兼容范围内最新版本。
+- 日志默认输出方式在文档中更正为 `stdout`（此前 README/AGENTS 误写为
+  `log.file` 默认 `logs/yigate.log`）；`docker-compose.yml` 增加容器日志轮转上限
+  `max-size: 20m` / `max-file: 5`，此前 json-file 驱动无上限增长。
+
+### CI
+
+- `docker build` 补 `--build-arg VERSION/COMMIT/BUILD_TIME`。此前从不传参，
+  镜像的 `org.opencontainers.image.*` 标签恒为 `dev`/`unknown`，与镜像内二进制版本
+  不一致，发布产物失去提交可追溯性。
+- 新增 `scripts/check-image-source.sh`：`prebuilt` 镜像复用 `build/yigate-linux-amd64`，
+  若本次构建没有产出该文件会静默打入上次的旧二进制。该脚本比对版本戳与二进制
+  `--version` 输出，不一致即失败。
+- 新增 `scripts/check-image-smoke.sh`：发布前启动临时容器并轮询 `/health` 至 `UP`，
+  冒烟在 `docker push` 之前执行，启动不了的镜像不进入仓库。
+- 新增 `scripts/check-gofmt.sh` 并在 PR 与正式流水线启用：CONTRIBUTING 一直宣称有
+  `gofmt` 检查，实际 CI 从未执行，`golangci-lint` 也未启用 gofmt/gofumpt。
+
 ## [0.8.0-beta3] - 2026-11-12
 
 ### Added

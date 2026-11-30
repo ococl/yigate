@@ -123,10 +123,15 @@ run_parallel package_platform "${PLATFORMS[@]}" || exit 1
 # 省掉 Dockerfile 里重复的 npm ci 与 go build。
 echo "--- Removing raw binaries ---"
 mkdir -p "${REPO_ROOT}/build"
+# 先清掉上一次的复用品：若本次平台清单不含 linux/amd64，build/ 里就会留着旧
+# 二进制，而 docker build 会静默把它打进镜像，发出跑着旧代码的版本。
+# 同时写一份版本戳，供 check-image-source.sh 在构建镜像前确认来源。
+rm -f "${REPO_ROOT}/build/yigate-linux-amd64" "${REPO_ROOT}/build/.image-source"
 for platform in "${PLATFORMS[@]}"; do
     name="$(output_name "${VERSION}" "${platform}")"
     if [[ "${platform}" == "linux/amd64" ]]; then
         mv -f "${RELEASE_DIR}/${name}" "${REPO_ROOT}/build/yigate-linux-amd64"
+        printf 'version=%s\ncommit=%s\n' "${VERSION}" "${COMMIT}" > "${REPO_ROOT}/build/.image-source"
         continue
     fi
     rm -f "${RELEASE_DIR}/${name}"

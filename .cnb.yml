@@ -101,11 +101,21 @@ main:
           jobs:
             docker:
               # 复用 cross-build 产出的 linux/amd64 二进制（含嵌入前端），镜像内不再重编。
+              # 先确认 build/ 里的二进制来自本次构建，再做启动冒烟：
+              # prebuilt 阶段是 COPY 而非重新编译，残留的旧二进制会被静默打进镜像。
               script: |
+                IMAGE=${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:main
+                bash scripts/check-image-source.sh "$BUILD_VERSION" "${CNB_COMMIT:-}"
+                # 版本元数据必须显式传入：Dockerfile 的 ARG 默认值是 dev/unknown，
+                # 不传会让镜像的 OCI label 与镜像内的二进制版本不一致，失去可追溯性。
                 docker build --target prebuilt \
-                  -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:main \
+                  --build-arg VERSION="${BUILD_VERSION}" \
+                  --build-arg COMMIT="${CNB_COMMIT:-}" \
+                  --build-arg BUILD_TIME="${CNB_BUILD_START_TIME:-}" \
+                  -t "${IMAGE}" \
                   -f deploy/docker/Dockerfile .
-                docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:main
+                bash scripts/check-image-smoke.sh "${IMAGE}"
+                docker push "${IMAGE}"
             # main 是分支事件，没有对应的 Release，附件只能挂到 commit 上：
             # 不填 tag 时插件自动使用 $CNB_COMMIT（分支没有 Release，指定 tag 会 404）。
             upload-artifacts:
@@ -144,7 +154,9 @@ main:
         - name: checks
           jobs:
             lint:
-              script: cd src && go vet ./...
+              script: |
+                bash scripts/check-gofmt.sh
+                cd src && go vet ./...
             unit-test:
               script: |
                 cd src && go test -timeout 120s -coverprofile=coverage.out ./...
@@ -263,6 +275,8 @@ main:
                   GOTOOLCHAIN=local go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
                 fi
                 cd src && "$BIN" config verify && "$BIN" run
+                # golangci-lint 未启用 gofmt/gofumpt，格式漂移需单独把关。
+                cd .. && bash scripts/check-gofmt.sh
             vulnerability-scan:
               script: |
                 BIN="$(go env GOPATH)/bin/govulncheck"
@@ -316,16 +330,23 @@ main:
               # 否则没指定版本的用户会默认拉到 beta。
               script: |
                 IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+                # 复用前先确认二进制来自本次构建（prebuilt 是 COPY，旧产物会被静默打包）。
+                bash scripts/check-image-source.sh "$BUILD_VERSION" "${CNB_COMMIT:-}"
+                # 版本元数据必须显式传入，否则镜像 OCI label 恒为 dev/unknown。
+                BUILD_ARGS=(--build-arg VERSION="${BUILD_VERSION}" --build-arg COMMIT="${CNB_COMMIT:-}" --build-arg BUILD_TIME="${CNB_BUILD_START_TIME:-}")
                 if echo "${BUILD_VERSION}" | grep -q -- '-'; then
-                  docker build --target prebuilt \
+                  docker build --target prebuilt "${BUILD_ARGS[@]}" \
                     -t "${IMAGE}:${BUILD_VERSION}" \
                     -f deploy/docker/Dockerfile .
+                  # 冒烟放在 push 之前：启动不了的镜像不应进入仓库。
+                  bash scripts/check-image-smoke.sh "${IMAGE}:${BUILD_VERSION}"
                   docker push "${IMAGE}:${BUILD_VERSION}"
                 else
-                  docker build --target prebuilt \
+                  docker build --target prebuilt "${BUILD_ARGS[@]}" \
                     -t "${IMAGE}:latest" \
                     -t "${IMAGE}:${BUILD_VERSION}" \
                     -f deploy/docker/Dockerfile .
+                  bash scripts/check-image-smoke.sh "${IMAGE}:${BUILD_VERSION}"
                   docker push "${IMAGE}:latest"
                   docker push "${IMAGE}:${BUILD_VERSION}"
                 fi
