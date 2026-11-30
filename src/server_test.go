@@ -827,6 +827,145 @@ func TestServerConnCountAcrossLimitReload(t *testing.T) {
 	}
 }
 
+func TestServerFailedListenerReloadKeepsOldListener(t *testing.T) {
+	dir := t.TempDir()
+	oldAddr := findFreePort(t)
+	path := writeTestConfig(t, dir, `listen: `+oldAddr+`
+log:
+  level: warn
+  output: stdout
+routing:
+  final: direct
+`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	s, err := NewServer(path, cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer stopTestServer(s)
+	go func() {
+		if err := s.Start(); err != nil {
+			t.Logf("Start returned: %v", err)
+		}
+	}()
+	for i := 0; i < 100 && s.currentListener(oldAddr) == nil; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 用一个未配置在本机网卡上的地址（TEST-NET-1）触发 bind 失败；
+	// 同端口被占用在开启 SO_REUSEPORT 后仍能绑定，无法稳定复现失败。
+	unbindable := "192.0.2.1:18089"
+	bad := defaultConfig()
+	bad.Listeners = []ListenerConfig{{Listen: oldAddr}, {Listen: unbindable}}
+	// ApplyConfig 走 initialLoad=true，不触发监听替换；这里直接验证热加载路径。
+	if err := s.applyConfig(bad, false); err == nil {
+		t.Fatal("expected ApplyConfig to fail on unbindable listener address")
+	}
+
+	// 失败后旧监听必须仍然存在且可以接受连接；否则一次错误配置就会让该端口永久失联。
+	ln := s.currentListener(oldAddr)
+	if ln == nil {
+		t.Fatal("old listener was removed after failed reload")
+	}
+	conn, err := net.DialTimeout("tcp", oldAddr, time.Second)
+	if err != nil {
+		t.Fatalf("old listener no longer accepts connections: %v", err)
+	}
+	conn.Close()
+}
+
+func TestServerFailedListenerRebuildRestoresOldListener(t *testing.T) {
+	dir := t.TempDir()
+	oldAddr := findFreePort(t)
+	path := writeTestConfig(t, dir, `listen: `+oldAddr+`
+log:
+  level: warn
+  output: stdout
+routing:
+  final: direct
+`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	s, err := NewServer(path, cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer stopTestServer(s)
+	go func() {
+		if err := s.Start(); err != nil {
+			t.Logf("Start returned: %v", err)
+		}
+	}()
+	for i := 0; i < 100 && s.currentListener(oldAddr) == nil; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	oldLn := s.currentListener(oldAddr)
+	if oldLn == nil {
+		t.Fatal("listener not ready")
+	}
+
+	// 同一地址改成无效证书：必须先释放端口再重建，重建失败后要把旧监听恢复回来。
+	bad := defaultConfig()
+	bad.Listeners = []ListenerConfig{{
+		Listen: oldAddr,
+		TLS:    TLSConfig{CertFile: filepath.Join(dir, "missing.crt"), KeyFile: filepath.Join(dir, "missing.key")},
+	}}
+	if err := s.applyConfig(bad, false); err == nil {
+		t.Fatal("expected reload to fail with missing certificate")
+	}
+
+	ln := s.currentListener(oldAddr)
+	if ln == nil {
+		t.Fatal("old listener missing after failed rebuild")
+	}
+	conn, err := net.DialTimeout("tcp", oldAddr, time.Second)
+	if err != nil {
+		t.Fatalf("restored listener does not accept connections: %v", err)
+	}
+	conn.Close()
+}
+
+func TestServerApplyConfigAfterShutdownDoesNotInstallListener(t *testing.T) {
+	dir := t.TempDir()
+	addr := findFreePort(t)
+	path := writeTestConfig(t, dir, `listen: `+addr+`
+log:
+  level: warn
+  output: stdout
+routing:
+  final: direct
+`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	s, err := NewServer(path, cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	go func() {
+		if err := s.Start(); err != nil {
+			t.Logf("Start returned: %v", err)
+		}
+	}()
+	for i := 0; i < 100 && s.currentListener(addr) == nil; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stopTestServer(s)
+
+	if err := s.applyConfig(cfg, false); err == nil {
+		t.Fatal("expected applyConfig after shutdown to be rejected")
+	}
+	if ln := s.currentListener(addr); ln != nil {
+		t.Fatal("listener installed after shutdown")
+	}
+}
+
 func TestServerShutdownClosesActiveConnectionsOnTimeout(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Listen = "127.0.0.1:0"

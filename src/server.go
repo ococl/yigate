@@ -200,6 +200,14 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 		return errors.New("server is stopping")
 	default:
 	}
+	// 停止流程可能先通过了上面的检查再拿到 applyMu；持锁后必须复核，
+	// 否则会在 Shutdown 关闭监听之后重新安装监听。
+	s.activeMu.Lock()
+	stopping := s.stopping
+	s.activeMu.Unlock()
+	if stopping {
+		return errors.New("server is stopping")
+	}
 
 	// 确保无论是旧版单 listen 还是直接构造的 Config，listeners 都被归一化。
 	baseDir := filepath.Dir(s.cfgPath)
@@ -328,8 +336,9 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 
 	newListeners := make(map[string]net.Listener)
 	if !initialLoad {
-		// 先关闭需要替换或移除的旧 listener，释放端口，避免随后 bind 同地址时
-		// 因 TIME_WAIT 或端口仍被占用而报 address already in use。
+		// 先为所有需要替换/新增的地址创建 listener，全部成功后再关闭旧监听。
+		// 旧实现先关旧再建新：一旦建新失败（证书错误、端口被占、TPROXY 权限丢失），
+		// 对应地址就永久停止 Accept，且注册表里还残留已关闭的 listener。
 		reusedAddrs := make(map[string]bool, len(cfg.Listeners))
 		for _, lc := range cfg.Listeners {
 			oldLn := s.currentListener(lc.Listen)
@@ -343,33 +352,79 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 		s.listenersMu.Lock()
 		oldListeners := s.listeners
 		s.listenersMu.Unlock()
-		for addr, oldLn := range oldListeners {
-			if reusedAddrs[addr] {
-				continue
-			}
-			_ = oldLn.Close()
-			proxy.Logger().Infow("listener closed for reconfiguration", "address", addr)
+
+		// closedOld 记录为腾端口而关闭的旧监听；失败回滚时必须按旧配置重建，
+		// 否则一次失败的热加载会让该地址永久失联。
+		type closedListener struct {
+			addr string
+			cfg  *ListenerConfig
 		}
-		// 创建新 listener（此时被替换/移除地址的端口已释放）。
+		var closedOld []closedListener
+
+		rollback := func() {
+			for addr, l := range newListeners {
+				if !reusedAddrs[addr] {
+					_ = l.Close()
+				}
+			}
+			for _, c := range closedOld {
+				if c.cfg == nil {
+					continue
+				}
+				ln, err := createListener(c.addr, c.cfg.TLS, c.cfg.TProxy)
+				if err != nil {
+					proxy.Logger().Errorw("restore listener after failed reconfiguration",
+						"address", c.addr, "error", err)
+					continue
+				}
+				s.listenersMu.Lock()
+				s.listeners[c.addr] = ln
+				s.listenersMu.Unlock()
+				go s.serveListener(c.addr, ln)
+				proxy.Logger().Infow("listener restored after failed reconfiguration", "address", c.addr)
+			}
+			// 本次已启动的路由缓存/DNS 清理任务必须一并回滚，
+			// 否则热加载失败后仍会残留后台 goroutine。
+			router.Stop()
+			// 复用旧管理服务时不能 Stop，它仍在为现有连接服务。
+			if mgmtChanged && !reuseMgmt && newMgmt != nil {
+				newMgmt.Stop()
+			}
+		}
+
 		for _, lc := range cfg.Listeners {
 			if reusedAddrs[lc.Listen] {
 				continue
 			}
 			ln, err := createListener(lc.Listen, lc.TLS, lc.TProxy)
 			if err != nil {
-				for _, l := range newListeners {
-					_ = l.Close()
+				oldLn := oldListeners[lc.Listen]
+				oldLc := oldListenerConfig(oldState, lc.Listen)
+				if oldLn == nil || oldLc == nil {
+					rollback()
+					return fmt.Errorf("prepare listener on %s: %w", lc.Listen, err)
 				}
-				// 本次已启动的路由缓存/DNS 清理任务必须一并回滚，
-				// 否则热加载失败后仍会残留后台 goroutine。
-				router.Stop()
-				// 复用旧管理服务时不能 Stop，它仍在为现有连接服务。
-				if mgmtChanged && !reuseMgmt && newMgmt != nil {
-					newMgmt.Stop()
+				// 部分平台不允许同地址双监听（未开启 SO_REUSEPORT）：先释放
+				// 旧端口再重试一次；仍失败则重建旧监听并回滚。
+				_ = oldLn.Close()
+				proxy.Logger().Infow("listener closed for reconfiguration", "address", lc.Listen)
+				closedOld = append(closedOld, closedListener{addr: lc.Listen, cfg: oldLc})
+				ln, err = createListener(lc.Listen, lc.TLS, lc.TProxy)
+				if err != nil {
+					rollback()
+					return fmt.Errorf("prepare listener on %s: %w", lc.Listen, err)
 				}
-				return fmt.Errorf("prepare listener on %s: %w", lc.Listen, err)
 			}
 			newListeners[lc.Listen] = ln
+		}
+
+		// 所有新监听都已就绪。若期间服务器开始停止，按回滚路径退出，
+		// 避免在 quit 关闭后仍安装新监听并启动 accept goroutine。
+		select {
+		case <-s.quit:
+			rollback()
+			return errors.New("server is stopping")
+		default:
 		}
 	}
 
@@ -395,6 +450,14 @@ func (s *Server) applyConfig(cfg *Config, initialLoad bool) error {
 		oldListeners := s.listeners
 		s.listeners = newListeners
 		s.listenersMu.Unlock()
+		// 新监听全部就绪后再关闭被替换/移除的旧监听，避免切换窗口内无可用监听。
+		for addr, oldLn := range oldListeners {
+			if newLn, ok := newListeners[addr]; ok && newLn == oldLn {
+				continue
+			}
+			_ = oldLn.Close()
+			proxy.Logger().Infow("listener closed for reconfiguration", "address", addr)
+		}
 		for addr, newLn := range newListeners {
 			if oldLn, ok := oldListeners[addr]; ok && oldLn == newLn {
 				continue
@@ -771,10 +834,17 @@ func (s *Server) Stop() {
 // Shutdown 在期限内等待活动连接结束，超时后主动关闭剩余连接。
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.stopOnce.Do(func() {
-		close(s.quit)
+		// 先置停止标记并关闭 quit，再拿 applyMu：正在执行的 applyConfig 会在
+		// 安装监听前复核该状态；之后的 applyConfig 会被 applyMu 串行挡住。
 		s.activeMu.Lock()
 		s.stopping = true
 		s.activeMu.Unlock()
+		close(s.quit)
+
+		s.applyMu.Lock()
+
+		// 关闭监听与安装监听必须使用同一把锁，否则已通过 quit 检查的
+		// applyConfig 可能在 Shutdown 之后安装新 listener，造成端口与 goroutine 泄漏。
 		s.listenersMu.Lock()
 		for _, ln := range s.listeners {
 			_ = ln.Close()
@@ -789,7 +859,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.watcherMu.Unlock()
 		s.watcherWG.Wait()
 
-		s.applyMu.Lock()
 		state := s.currentRuntime()
 		s.stateMu.RLock()
 		mgmt := s.mgmt
