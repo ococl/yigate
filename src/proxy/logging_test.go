@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,49 @@ func TestInitLoggerSizeRotationBackupAndCompress(t *testing.T) {
 	if backupCount == 0 {
 		t.Fatalf("expected size-rotated backup, entries=%v", entries)
 	}
+	waitDirQuiet(t, dir)
+}
+
+// waitDirQuiet 等待目录内容在短时间内不再变化。
+// lumberjack 的轮转压缩在独立协程中异步执行，Close 不会等待其结束，
+// 测试直接返回会让 t.TempDir 清理撞上压缩写入，导致偶发失败。
+func waitDirQuiet(t *testing.T, dir string) {
+	t.Helper()
+	const quietFor = 60 * time.Millisecond
+	deadline := time.Now().Add(5 * time.Second)
+	last := ""
+	stableSince := time.Now()
+	for {
+		sig := dirSignature(dir)
+		if sig != last {
+			last = sig
+			stableSince = time.Now()
+		} else if time.Since(stableSince) >= quietFor {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log directory did not become quiet: %s", sig)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// dirSignature 汇总目录内文件名与大小，用于判断是否仍有写入。
+func dirSignature(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "err:" + err.Error()
+	}
+	var b strings.Builder
+	for _, entry := range entries {
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			b.WriteString(entry.Name() + "?;")
+			continue
+		}
+		fmt.Fprintf(&b, "%s:%d;", entry.Name(), info.Size())
+	}
+	return b.String()
 }
 
 func TestInitLoggerDailyRotation(t *testing.T) {
