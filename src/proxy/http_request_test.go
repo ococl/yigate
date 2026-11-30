@@ -172,7 +172,7 @@ func TestRequestViaProxyNoRetry(t *testing.T) {
 	if string(body) != "proxied" {
 		t.Fatalf("body = %q", body)
 	}
-	finishStreamedExchange(mgr, resp, nil)
+	finishExchange(mgr, resp, nil)
 
 	mgr.mu.Lock()
 	successes = up.successes
@@ -338,7 +338,7 @@ func TestFinishStreamedExchangeCountsUpstreamAbort(t *testing.T) {
 			err:        io.ErrUnexpectedEOF,
 		},
 	}
-	finishStreamedExchange(mgr, resp, nil)
+	finishExchange(mgr, resp, nil)
 
 	mgr.mu.Lock()
 	passive := up.passiveFailures
@@ -364,7 +364,7 @@ func TestFinishStreamedExchangeIgnoresUnattributableError(t *testing.T) {
 			err:        os.ErrDeadlineExceeded,
 		},
 	}
-	finishStreamedExchange(mgr, resp, nil)
+	finishExchange(mgr, resp, nil)
 
 	mgr.mu.Lock()
 	passive := up.passiveFailures
@@ -380,9 +380,9 @@ func TestFinishStreamedExchangeSkipsOnClientWriteError(t *testing.T) {
 	up := mgr.byName["up1"]
 
 	resp := &http.Response{
-		Body: &responseBody{ReadCloser: io.NopCloser(bytes.NewReader(nil)), conn: taggedTestConn("up1"), eof: true},
+		Body: &responseBody{ReadCloser: io.NopCloser(bytes.NewReader(nil)), conn: taggedTestConn("up1")},
 	}
-	finishStreamedExchange(mgr, resp, errors.New("client gone"))
+	finishExchange(mgr, resp, errors.New("client gone"))
 
 	mgr.mu.Lock()
 	successes := up.successes
@@ -404,9 +404,9 @@ func TestFinishStreamedExchangeCountsCompleteTransfer(t *testing.T) {
 	up.passiveFailures = 3
 
 	resp := &http.Response{
-		Body: &responseBody{ReadCloser: io.NopCloser(bytes.NewReader(nil)), conn: taggedTestConn("up1"), eof: true},
+		Body: &responseBody{ReadCloser: io.NopCloser(bytes.NewReader(nil)), conn: taggedTestConn("up1")},
 	}
-	finishStreamedExchange(mgr, resp, nil)
+	finishExchange(mgr, resp, nil)
 
 	mgr.mu.Lock()
 	successes := up.successes
@@ -422,6 +422,62 @@ func TestFinishStreamedExchangeCountsCompleteTransfer(t *testing.T) {
 
 func errorFor(msg string) error {
 	return &mockError{msg}
+}
+
+// 带缓冲路径同样不能在收到响应头时就记成功：
+// 上游声明 Content-Length 却提前断开时，必须计入被动失败。
+func TestHandleHTTPRequestTruncatedBodyMarksFailure(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	// 极简 HTTP 上游：回一个声明 100 字节、实际只发 5 字节就关闭的响应。
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+		if _, readErr := http.ReadRequest(br); readErr != nil {
+			return
+		}
+		_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello"))
+	}()
+
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{{Name: "up1", URL: "http://" + ln.Addr().String()}})
+	router, _ := NewRouter(RoutingConfig{Final: ActionProxy}, DNSConfig{})
+	up := mgr.byName["up1"]
+	// 预置已累积的失败：若实现仍在收到响应头时记成功，这些失败会被清零，
+	// 断言即可区分两种行为。
+	up.passiveFailures = 5
+
+	client, server := net.Pipe()
+	defer client.Close()
+	go func() { _, _ = io.Copy(io.Discard, client) }()
+
+	req := httptest.NewRequest("GET", "http://example.com/path", nil)
+	done := make(chan bool, 1)
+	go func() { done <- handleHTTPRequest(server, req, mgr, router, "", "") }()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("buffered request hung")
+	}
+
+	mgr.mu.Lock()
+	passive := up.passiveFailures
+	successes := up.successes
+	mgr.mu.Unlock()
+	if passive != 6 {
+		t.Fatalf("passiveFailures = %d, want 6 (truncated body must add to, not reset, failures)", passive)
+	}
+	if successes != 0 {
+		t.Fatalf("successes = %d, want 0", successes)
+	}
 }
 
 // taggedTestConn 返回一个带上游名称标记、但不真正读写的连接，
