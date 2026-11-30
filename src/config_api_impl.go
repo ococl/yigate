@@ -189,8 +189,9 @@ func (e *configEditor) saveAndApply(cfg *Config) error {
 	if e.apply != nil {
 		if err := e.apply(); err != nil {
 			if readErr == nil {
-				// 回滚配置内容并尽力恢复运行时状态
-				if writeErr := os.WriteFile(e.cfgPath, original, mode); writeErr == nil {
+				// 回滚也要原子写：直接覆盖会让 watcher 读到半截文件，
+				// 从而用残缺配置再触发一次加载。
+				if writeErr := writeFileAtomic(e.cfgPath, original, mode); writeErr == nil {
 					if rollbackErr := e.apply(); rollbackErr != nil {
 						proxy.Logger().Errorw("config rollback apply failed", "error", rollbackErr)
 					}
@@ -202,6 +203,32 @@ func (e *configEditor) saveAndApply(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// writeFileAtomic 以临时文件 + rename 的方式写文件，避免读者看到半截内容。
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".yigate-rollback-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
 }
 
 // validateUpstream 校验上游配置的基本合法性。

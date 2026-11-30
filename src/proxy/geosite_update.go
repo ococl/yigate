@@ -33,6 +33,12 @@ type GeoSiteUpdater struct {
 	downloadCount int
 	downloadDate  string
 
+	// loops 统计仍在运行的后台循环（自动更新 / 缺失文件恢复），
+	// Stop 需要等待它们退出：否则退役的 updater 仍可能触发 reload，
+	// 覆盖刚生效的新配置。
+	loopMu sync.Mutex
+	loops  sync.WaitGroup
+
 	// syncMu 串行化自动更新与手动更新，避免并发写同一文件。
 	syncMu sync.Mutex
 	// hashMu 保护内容摘要缓存，避免每次查询版本都重新读取整个数据文件。
@@ -62,23 +68,51 @@ func NewGeoSiteUpdater(cfg GeoSiteConfig, mgr *UpstreamManager) *GeoSiteUpdater 
 	return &GeoSiteUpdater{cfg: cfg, mgr: mgr, done: make(chan struct{})}
 }
 
+// stopped 报告 Stop 是否已触发，用于阻止退役循环继续触发 reload。
+func (u *GeoSiteUpdater) stopped() bool {
+	if u == nil || u.done == nil {
+		return false
+	}
+	select {
+	case <-u.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (u *GeoSiteUpdater) startLoop(fn func()) {
+	u.loopMu.Lock()
+	u.loops.Add(1)
+	u.loopMu.Unlock()
+	go func() {
+		defer u.loops.Done()
+		fn()
+	}()
+}
+
 func (u *GeoSiteUpdater) Start(onUpdated func()) {
 	if u == nil || !u.cfg.AutoUpdate || u.cfg.Path == "" {
 		return
 	}
-	go u.loop(onUpdated)
+	u.startLoop(func() { u.loop(onUpdated) })
 }
 
+// Stop 停止后台循环，并等待正在执行的循环退出。
+// 只关闭 done 不等待时，退役的 updater 仍可能在下一次 tick 触发 reload。
 func (u *GeoSiteUpdater) Stop() {
 	if u == nil || u.done == nil {
 		return
 	}
+	u.loopMu.Lock()
 	select {
 	case <-u.done:
-		return
+		u.loopMu.Unlock()
 	default:
 		close(u.done)
+		u.loopMu.Unlock()
 	}
+	u.loops.Wait()
 }
 
 func (u *GeoSiteUpdater) loop(onUpdated func()) {
@@ -107,6 +141,12 @@ func (u *GeoSiteUpdater) update(onUpdated func()) {
 	}
 	Logger().Infow("geosite dat updated", "path", u.cfg.Path)
 	if onUpdated != nil {
+		// 退役 updater 的下载结果不应再触发 reload，否则会覆盖刚生效的新配置。
+		select {
+		case <-u.done:
+			return
+		default:
+		}
 		onUpdated()
 	}
 }
@@ -384,7 +424,7 @@ func (u *GeoSiteUpdater) StartMissingFileRecovery(onUpdated func()) {
 	if u == nil || u.cfg.Path == "" {
 		return
 	}
-	go u.missingFileLoop(onUpdated)
+	u.startLoop(func() { u.missingFileLoop(onUpdated) })
 }
 
 func (u *GeoSiteUpdater) missingFileLoop(onUpdated func()) {
@@ -397,7 +437,7 @@ func (u *GeoSiteUpdater) missingFileLoop(onUpdated func()) {
 		case <-ticker.C:
 			if u.IsFileAvailable() {
 				Logger().Infow("geosite dat file is now available, reloading", "path", u.cfg.Path)
-				if onUpdated != nil {
+				if !u.stopped() && onUpdated != nil {
 					onUpdated()
 				}
 				return
@@ -416,7 +456,7 @@ func (u *GeoSiteUpdater) missingFileLoop(onUpdated func()) {
 				continue
 			}
 			Logger().Infow("geosite dat auto-download succeeded", "path", u.cfg.Path)
-			if onUpdated != nil {
+			if !u.stopped() && onUpdated != nil {
 				onUpdated()
 			}
 			return

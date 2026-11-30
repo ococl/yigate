@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -375,6 +376,24 @@ func TestGeoSiteUpdaterMissingFileRecoveryByDownload(t *testing.T) {
 	}
 	if !updater.IsFileAvailable() {
 		t.Fatal("file should be available after download")
+	}
+}
+
+func TestGeoSiteUpdaterStopWaitsAndSuppressesReload(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "geosite.dat")
+	updater := NewGeoSiteUpdater(GeoSiteConfig{Path: path, AutoUpdate: true}, nil)
+
+	var reloaded atomic.Bool
+	updater.StartMissingFileRecovery(func() { reloaded.Store(true) })
+	// 文件已存在时 recovery 循环会在首个 tick 触发 reload；先停止，
+	// 确认 Stop 之后不会再回调。
+	updater.Start(func() { reloaded.Store(true) })
+	updater.Stop()
+	updater.Stop() // 幂等
+
+	if reloaded.Load() {
+		t.Fatal("stopped updater should not trigger reload")
 	}
 }
 

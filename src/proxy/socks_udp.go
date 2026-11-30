@@ -159,6 +159,9 @@ func (r *udpRelay) run(clientReader *bufio.Reader) {
 					continue
 				}
 				LogWarnSampled("udp-relay-read", "udp relay read failed", "error", err)
+				// 主循环退出必须通知辅助 goroutine（客户端监视、gc、上游读），
+				// 否则异常退出后它们会一直挂到连接被外部关闭。
+				r.signalStop()
 				r.closeSessions()
 				return
 			}

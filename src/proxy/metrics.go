@@ -145,10 +145,19 @@ func (m *Metrics) metricAdd(name string, value float64, labels ...string) {
 
 // MetricSet 将 gauge 类型的指标设置为 value。
 func MetricSet(name string, value float64, labels ...string) {
-	registry.mu.Lock()
-	defer registry.mu.Unlock()
+	registry.metricSet(name, value, labels...)
+}
+
+func (m *Metrics) metricSet(name string, value float64, labels ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	key := metricKey(name, labels)
-	registry.values[key] = value
+	// 与 metricAdd 共用同一上限：否则高基数 gauge（如按上游名）会绕过限制，
+	// 让内存随标签组合无限增长。
+	if _, exists := m.values[key]; !exists && len(m.values) >= metricsMaxEntries {
+		return
+	}
+	m.values[key] = value
 }
 
 // MetricValue 返回当前指标值。

@@ -63,6 +63,26 @@ func TestMatchingKeys(t *testing.T) {
 	}
 }
 
+func TestMetricsSetRespectsMaxEntries(t *testing.T) {
+	m := &Metrics{values: make(map[string]float64)}
+	for i := 0; i < metricsMaxEntries; i++ {
+		m.metricSet("gauge_metric", float64(i), "idx="+strconv.Itoa(i))
+	}
+	if len(m.values) != metricsMaxEntries {
+		t.Fatalf("expected %d entries, got %d", metricsMaxEntries, len(m.values))
+	}
+	// gauge 新标签组合也不能突破上限
+	m.metricSet("gauge_metric", 1, "idx=new")
+	if len(m.values) != metricsMaxEntries {
+		t.Fatalf("gauge bypassed limit: %d entries", len(m.values))
+	}
+	// 已有条目仍可更新
+	m.metricSet("gauge_metric", 42, "idx=0")
+	if got := m.values["gauge_metric{idx=0}"]; got != 42 {
+		t.Fatalf("existing gauge = %v, want 42", got)
+	}
+}
+
 func TestMetricsMaxEntries(t *testing.T) {
 	// 使用独立的 Metrics 实例避免污染全局 registry
 	m := &Metrics{values: make(map[string]float64)}
