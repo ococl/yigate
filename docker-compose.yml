@@ -30,4 +30,12 @@ services:
       - SETGID   # setpriv 降权到 yigate 需要 setgid
       - SETUID   # setpriv 降权到 yigate 需要 setuid
     restart: unless-stopped
+    # 日志默认输出到 stdout，由 Docker 收集；必须限制大小，否则 json-file
+    # 驱动无上限增长（曾有节点 11 天积累数万行）。需要文件日志时改
+    # config 的 log.output=file。
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     # 健康检查由镜像内置（Dockerfile HEALTHCHECK，匿名探测 /health），此处不重复定义。

@@ -57,10 +57,12 @@ YiGate 是一个 Go 语言实现的轻量级统一代理网关。核心能力是
 ├── data/
 │   ├── config.yml      # 运行配置（默认路径；首次启动自动从示例生成）
 │   └── geosite.dat     # GeoSite 数据（系统托管，固定为配置文件同目录）
-└── logs/
-    └── yigate.log      # 滚动日志（log.file 默认 logs/yigate.log）
+└── logs/               # 仅 log.output=file 时使用（默认 stdout，此目录保持为空）
+    └── yigate.log      # 示例：设 log.output=file、log.file=logs/yigate.log 后的滚动日志
 ```
 
+- 日志默认 `log.output: stdout`，`log.file` 为空且没有内置默认路径，因此不会写 `logs/`。
+- 需要落盘时显式设 `log.output: file` 并给出 `log.file`；容器内通常直接用 `docker logs`。
 - 默认 `-config` 值为 `data/config.yml`（相对于启动工作目录）。
 - Docker 中映射为 `./data:/var/lib/yigate/data:rw` 与 `./logs:/var/lib/yigate/logs`。
 - 配置文件相对路径（如 `geosite.dat`）相对于配置文件所在目录解析；`log.file` 相对于启动工作目录解析。

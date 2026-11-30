@@ -93,9 +93,14 @@
 │   ├── traffic.json      # 流量审计持久化数据（自动生成，默认保留 30 天）
 │   ├── geosite.dat       # GeoSite 数据
 │   └── geosite.dat.meta.json  # GeoSite 版本元数据（自动生成：SHA-256、来源、检查时间）
-└── logs/
-    └── yigate.log        # 滚动日志
+└── logs/                 # 仅在 log.output=file 时写入（默认输出到 stdout，此目录为空）
+    └── yigate.log        # 示例：手动配置 log.file: logs/yigate.log 后的滚动日志
 ```
+
+日志默认输出到 **stdout**（`log.output: stdout`，`log.file` 留空），不会写入 `logs/` 目录：
+
+- 原生运行：日志直接打到终端，需要落盘时设 `log.output: file` 与 `log.file: logs/yigate.log`。
+- 容器运行：日志由 Docker 的 json-file 驱动收集，用 `docker logs -f yigate` 查看。
 
 ---
 
