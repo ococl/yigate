@@ -584,50 +584,51 @@ func (m *UpstreamManager) SelectForExcluding(names []string, exclude map[*Upstre
 }
 
 func (m *UpstreamManager) SelectSocks5For(names []string) *Upstream {
-	return m.selectSocks5Internal(names, "", false, false)
+	return m.selectSocks5Internal(names, "", false, false, nil)
 }
 
 // SelectSocks5ForWithSourceIP 类似 SelectSocks5For，但支持按源 IP 会话保持。
 func (m *UpstreamManager) SelectSocks5ForWithSourceIP(names []string, sourceIP string) *Upstream {
-	return m.selectSocks5Internal(names, sourceIP, false, false)
+	return m.selectSocks5Internal(names, sourceIP, false, false, nil)
 }
 
 // SelectSocks5ForBind 选择支持 BIND 能力的 SOCKS5 上游。
 func (m *UpstreamManager) SelectSocks5ForBind(names []string) *Upstream {
-	return m.selectSocks5Internal(names, "", true, false)
+	return m.selectSocks5Internal(names, "", true, false, nil)
 }
 
 // SelectSocks5ForBindWithSourceIP 选择支持 BIND 能力的 SOCKS5 上游，按源 IP 会话保持。
 func (m *UpstreamManager) SelectSocks5ForBindWithSourceIP(names []string, sourceIP string) *Upstream {
-	return m.selectSocks5Internal(names, sourceIP, true, false)
+	return m.selectSocks5Internal(names, sourceIP, true, false, nil)
 }
 
 // SelectSocks5ForUDP 选择支持 UDP ASSOCIATE 能力的 SOCKS5 上游。
 func (m *UpstreamManager) SelectSocks5ForUDP(names []string) *Upstream {
-	return m.selectSocks5Internal(names, "", false, true)
+	return m.selectSocks5Internal(names, "", false, true, nil)
 }
 
 // SelectSocks5ForUDPWithSourceIP 选择支持 UDP ASSOCIATE 能力的 SOCKS5 上游，按源 IP 会话保持。
 func (m *UpstreamManager) SelectSocks5ForUDPWithSourceIP(names []string, sourceIP string) *Upstream {
-	return m.selectSocks5Internal(names, sourceIP, false, true)
+	return m.selectSocks5Internal(names, sourceIP, false, true, nil)
 }
 
 // selectSocks5Internal 统一的 SOCKS5 上游选择逻辑。
-// requireBind / requireUDP 为 true 时过滤掉已知不支持该能力的上游。
-func (m *UpstreamManager) selectSocks5Internal(names []string, sourceIP string, requireBind, requireUDP bool) *Upstream {
+// requireBind / requireUDP 为 true 时过滤掉已知不支持该能力的上游；
+// exclude 用于重试循环跳过已失败的节点，避免粘性策略反复选中同一个上游。
+func (m *UpstreamManager) selectSocks5Internal(names []string, sourceIP string, requireBind, requireUDP bool, exclude map[*Upstream]struct{}) *Upstream {
 	allowed := namesToSet(names)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	// 与 selectLocked 一致：没有存活节点时退化为 half-open 兜底，
 	// 避免全部摘除后出现 100% 失败且无法自愈。
-	if up := m.pickSocks5Locked(allowed, sourceIP, requireBind, requireUDP, false); up != nil {
+	if up := m.pickSocks5Locked(allowed, sourceIP, requireBind, requireUDP, exclude, false); up != nil {
 		return up
 	}
-	return m.pickSocks5Locked(allowed, sourceIP, requireBind, requireUDP, true)
+	return m.pickSocks5Locked(allowed, sourceIP, requireBind, requireUDP, exclude, true)
 }
 
-func (m *UpstreamManager) pickSocks5Locked(allowed map[string]struct{}, sourceIP string, requireBind, requireUDP, includeDead bool) *Upstream {
+func (m *UpstreamManager) pickSocks5Locked(allowed map[string]struct{}, sourceIP string, requireBind, requireUDP bool, exclude map[*Upstream]struct{}, includeDead bool) *Upstream {
 	for _, p := range m.order {
 		group := m.groups[p]
 		candidates := make([]*Upstream, 0, len(group))
@@ -643,6 +644,11 @@ func (m *UpstreamManager) pickSocks5Locked(allowed map[string]struct{}, sourceIP
 			}
 			if requireUDP && u.udpUnsupported {
 				continue
+			}
+			if exclude != nil {
+				if _, ok := exclude[u]; ok {
+					continue
+				}
 			}
 			if allowed != nil {
 				if _, ok := allowed[u.Name]; !ok {
@@ -746,7 +752,9 @@ func (m *UpstreamManager) MergeRuntimeState(oldMgr *UpstreamManager) {
 		nu.successes = ou.successes
 		nu.bindUnsupported = ou.bindUnsupported
 		nu.udpUnsupported = ou.udpUnsupported
-		nu.activeConns.Store(ou.activeConns.Load())
+		// activeConns 不复制：它统计的是"当前仍挂在旧 Upstream 对象上的连接"，
+		// 这些连接的关闭回调只会减少旧对象计数。若把基线复制给新对象，
+		// 新对象永远收不到对应的减少，least_connections 会永久偏高。
 	}
 }
 

@@ -16,6 +16,13 @@ import (
 var bindSecondReplyTimeout = 30 * time.Second
 
 func handleSOCKS5Bind(client net.Conn, target string, mgr *UpstreamManager, router *Router, user string) {
+	// BIND 需要等待对端连入（最长 30s），入口握手 deadline 会先把这条控制连接
+	// 判超时，导致后续错误码或第二次回复写不出去。等待前先清除，回复完成后再
+	// 统一设置隧道空闲超时。
+	if err := setConnDeadline(client, 0); err != nil {
+		Logger().Warnw("clear socks5 bind client deadline failed", "error", err)
+		return
+	}
 	if router != nil {
 		decision := router.Decide(target)
 		if decision.Action == ActionDeny {
@@ -72,6 +79,11 @@ func relaySOCKS5Bind(client, upConn net.Conn, listenAddr string, user string) er
 		return errors.New("failed to send first bind reply to client")
 	}
 
+	// 第二次回复取决于对端何时连入；同时给客户端侧设置同一上限，
+	// 避免客户端连接在等待期间被入口握手 deadline 提前判死。
+	if err := client.SetWriteDeadline(time.Now().Add(bindSecondReplyTimeout)); err != nil {
+		return fmt.Errorf("set client bind reply deadline: %w", err)
+	}
 	// 读取上游第二次回复（包含目标地址）并转发给客户端。
 	// 上游握手成功后会清除连接 deadline，而第二次回复取决于对端何时连入，
 	// 不设超时就会让 goroutine 与客户端连接永久挂起。与本地 BIND 等待

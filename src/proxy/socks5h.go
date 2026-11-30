@@ -92,17 +92,16 @@ func (r *Router) DialSocks5H(target string, mgr *UpstreamManager, sourceIP ...st
 	names := r.socks5h.Upstreams
 	tried := make(map[*Upstream]struct{})
 	for i := 0; i < mgr.Socks5AttemptCount(names); i++ {
+		// 采用排除式选择：least_connections/哈希策略会反复选中同一个节点，
+		// 仅用 tried 跳过重复项会让重试次数耗尽却始终没有换节点。
 		var up *Upstream
 		if sip != "" {
-			up = mgr.SelectSocks5ForWithSourceIP(names, sip)
+			up = mgr.selectSocks5Internal(names, sip, false, false, tried)
 		} else {
-			up = mgr.SelectSocks5For(names)
+			up = mgr.selectSocks5Internal(names, "", false, false, tried)
 		}
 		if up == nil {
 			break
-		}
-		if _, dup := tried[up]; dup {
-			continue
 		}
 		tried[up] = struct{}{}
 		conn, err := up.DialSOCKS5H(target)

@@ -190,12 +190,14 @@ func (u *Upstream) DialSOCKS5UDP(target string) (net.Conn, *net.UDPAddr, error) 
 // DialSOCKS5Bind 按优先级选择支持 BIND 的 SOCKS5 上游，失败时尝试下一个，全部失败返回错误。
 func (m *UpstreamManager) DialSOCKS5Bind(target string, names []string) (net.Conn, string, *Upstream, error) {
 	attempts := m.Socks5AttemptCount(names)
+	tried := make(map[*Upstream]struct{})
 	var lastErr error
 	for i := 0; i < attempts; i++ {
-		up := m.SelectSocks5ForBind(names)
+		up := m.selectSocks5Internal(names, "", true, false, tried)
 		if up == nil {
 			break
 		}
+		tried[up] = struct{}{}
 		conn, addr, err := up.DialSOCKS5Bind(target)
 		if err == nil {
 			m.markCapabilitySupported(up, "bind")
@@ -220,12 +222,14 @@ func (m *UpstreamManager) DialSOCKS5Bind(target string, names []string) (net.Con
 // DialSOCKS5UDP 按优先级选择支持 UDP ASSOCIATE 的 SOCKS5 上游，失败时尝试下一个，全部失败返回错误。
 func (m *UpstreamManager) DialSOCKS5UDP(target string, names []string) (net.Conn, *net.UDPAddr, *Upstream, error) {
 	attempts := m.Socks5AttemptCount(names)
+	tried := make(map[*Upstream]struct{})
 	var lastErr error
 	for i := 0; i < attempts; i++ {
-		up := m.SelectSocks5ForUDP(names)
+		up := m.selectSocks5Internal(names, "", false, true, tried)
 		if up == nil {
 			break
 		}
+		tried[up] = struct{}{}
 		conn, addr, err := up.DialSOCKS5UDP(target)
 		if err == nil {
 			m.markCapabilitySupported(up, "udp_associate")

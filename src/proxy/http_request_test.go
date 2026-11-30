@@ -1,13 +1,111 @@
 package proxy
 
 import (
+	"bufio"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
+
+// 流式 direct_first 不能用 1.5s 探测超时限制整个上传与响应头：
+// 回源头在慢速上传后才响应，仍应走直连成功，而不是被判超时转代理。
+func TestHandleStreamedRequestDirectFirstNotBoundedByDirectTimeout(t *testing.T) {
+	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxyLn.Close()
+	var proxyUsed atomic.Bool
+	go func() {
+		for {
+			c, err := proxyLn.Accept()
+			if err != nil {
+				return
+			}
+			proxyUsed.Store(true)
+			c.Close()
+		}
+	}()
+
+	origin, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer origin.Close()
+	var originHits atomic.Int32
+	go func() {
+		for {
+			c, err := origin.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				req, err := http.ReadRequest(bufio.NewReader(c))
+				if err != nil {
+					return
+				}
+				// 读完整个（较慢的）请求体后再响应，模拟慢上传 + 慢响应头。
+				_, _ = io.Copy(io.Discard, req.Body)
+				originHits.Add(1)
+				_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))
+			}(c)
+		}
+	}()
+
+	router, err := NewRouter(RoutingConfig{
+		Final: ActionDirectFirst,
+		Auto:  AutoConfig{Mode: "direct_first", DirectTimeout: Duration(200 * time.Millisecond)},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewUpstreamManager([]UpstreamConfig{{Name: "p", URL: "http://" + proxyLn.Addr().String()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pr, pw := io.Pipe()
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = pw.Write([]byte("chunk"))
+		time.Sleep(1800 * time.Millisecond)
+		_, _ = pw.Write([]byte("ed"))
+		_ = pw.Close()
+	}()
+
+	req, err := http.NewRequest(http.MethodPost, "http://"+origin.Addr().String()+"/", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = origin.Addr().String()
+	req.TransferEncoding = []string{"chunked"}
+	req.ContentLength = -1
+
+	client, server := net.Pipe()
+	defer client.Close()
+	go func() { _, _ = io.Copy(io.Discard, client) }()
+
+	done := make(chan bool, 1)
+	go func() { done <- handleStreamedRequest(server, req, mgr, router, "", "") }()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("streamed request hung")
+	}
+	if proxyUsed.Load() {
+		t.Fatal("direct_first streamed request fell back to proxy; direct upload was cut by DirectTimeout")
+	}
+	if originHits.Load() == 0 {
+		t.Fatal("origin never received the streamed request")
+	}
+}
 
 func TestRequestViaProxy(t *testing.T) {
 	proxyAddr := startMockHTTPProxy(t)

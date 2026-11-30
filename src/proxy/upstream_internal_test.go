@@ -606,6 +606,53 @@ func TestMergeRuntimeStatePreservesUnchangedUpstreams(t *testing.T) {
 	_ = nu2Weight
 }
 
+func TestMergeRuntimeStateDoesNotCopyActiveConns(t *testing.T) {
+	oldMgr, err := NewUpstreamManager([]UpstreamConfig{
+		{Name: "u1", URL: "http://127.0.0.1:8080"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldMgr.mu.Lock()
+	oldMgr.upstreams[0].activeConns.Store(7)
+	oldMgr.mu.Unlock()
+
+	newMgr, err := NewUpstreamManager([]UpstreamConfig{
+		{Name: "u1", URL: "http://127.0.0.1:8080"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newMgr.MergeRuntimeState(oldMgr)
+
+	// 旧连接的 onClose 只会减旧对象；复制基线会让新对象永久偏高。
+	if got := newMgr.upstreams[0].activeConns.Load(); got != 0 {
+		t.Fatalf("activeConns = %d, want 0", got)
+	}
+}
+
+func TestSelectSocks5ForSkipsExcludedUpstream(t *testing.T) {
+	mgr, err := NewUpstreamManager([]UpstreamConfig{
+		{Name: "s1", URL: "socks5://127.0.0.1:1081", Types: []string{"socks5"}, Strategy: "least_connections"},
+		{Name: "s2", URL: "socks5://127.0.0.1:1082", Types: []string{"socks5"}, Strategy: "least_connections"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := mgr.SelectSocks5For(nil)
+	if first == nil {
+		t.Fatal("no socks5 upstream selected")
+	}
+	exclude := map[*Upstream]struct{}{first: {}}
+	second := mgr.selectSocks5Internal(nil, "", false, false, exclude)
+	if second == nil {
+		t.Fatal("expected another upstream after excluding the first")
+	}
+	if second == first {
+		t.Fatalf("excluded upstream %q selected again", first.Name)
+	}
+}
+
 func TestMergeRuntimeStateDoesNotPreserveChangedUpstreams(t *testing.T) {
 	oldMgr, err := NewUpstreamManager([]UpstreamConfig{
 		{Name: "u1", URL: "http://127.0.0.1:8080"},

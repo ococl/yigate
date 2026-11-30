@@ -212,7 +212,9 @@ func handleStreamedRequest(client net.Conn, req *http.Request, mgr *UpstreamMana
 			}
 			break
 		}
-		resp, err = directRequestWithTimeout(req, router.auto.DirectTimeout, router)
+		// 流式请求的 body 可能持续很久，DirectTimeout 只用于探测直连是否可达；
+		// 若同时限制上传与响应头，chunked/大 body 会被误判为直连失败并转代理。
+		resp, err = directRequestWithDeadlines(req, router.auto.DirectTimeout, HTTPExchangeTimeout(), HTTPExchangeTimeout(), router)
 		if err != nil {
 			resp, err = requestViaProxyNoRetry(req, mgr, router, decision.Upstreams, sourceIP)
 		}

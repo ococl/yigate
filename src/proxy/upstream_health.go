@@ -116,6 +116,10 @@ func (m *UpstreamManager) checkDue(globalInterval int) {
 		wg.Add(1)
 		go func(u *Upstream) {
 			defer wg.Done()
+			// 与手动巡检使用同一并发上限：大量上游同时到期时不至于瞬间
+			// 发起同等数量的真实探测连接，把本机与上游一起打满。
+			m.acquireProbeSlot()
+			defer m.releaseProbeSlot()
 			alive := m.check(u)
 			if alive {
 				m.markAlive(u)
