@@ -2,8 +2,38 @@ package proxy
 
 import (
 	"bufio"
+	"errors"
+	"io"
 	"net"
+	"syscall"
 )
+
+// isClientGone 判断错误是否只是客户端在握手阶段自己断开。
+//
+// 端口扫描、健康探测和半开连接会连上就关：这类事件既不是服务异常，也无法
+// 通过修复服务消除，却会以固定间隔持续刷 warn。线上曾出现探测流量占满
+// 日志的 99%，把真正的告警淹没，因此这类错误降到 debug。
+func isClientGone(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	return false
+}
+
+// logHandshakeError 按错误性质选择日志级别：客户端断开记 debug，其余记 warn。
+func logHandshakeError(msg string, err error) {
+	if isClientGone(err) {
+		Logger().Debugw(msg, "error", err)
+		return
+	}
+	Logger().Warnw(msg, "error", err)
+}
 
 // HandleSOCKS5 处理 SOCKS5 代理请求，并在 socks5h_redirect 开启时尝试恢复域名
 func HandleSOCKS5(client net.Conn, clientReader *bufio.Reader, users map[string]string, mgr *UpstreamManager, router *Router, access *AccessController, allowBind, allowUDP bool) {
@@ -12,7 +42,7 @@ func HandleSOCKS5(client net.Conn, clientReader *bufio.Reader, users map[string]
 
 	user, err := socks5NegotiateAuth(client, clientReader, users)
 	if err != nil {
-		Logger().Warnw("socks5 auth failed", "error", err)
+		logHandshakeError("socks5 auth failed", err)
 		return
 	}
 	if access != nil && user != "" {
@@ -26,7 +56,7 @@ func HandleSOCKS5(client net.Conn, clientReader *bufio.Reader, users map[string]
 
 	cmd, target, rep, err := socks5ReadRequest(clientReader)
 	if err != nil {
-		Logger().Warnw("socks5 request failed", "error", err)
+		logHandshakeError("socks5 request failed", err)
 		if rep == 0 {
 			rep = 0x01
 		}

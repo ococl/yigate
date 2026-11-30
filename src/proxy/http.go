@@ -103,8 +103,10 @@ func HandleHTTP(client net.Conn, clientReader *bufio.Reader, users map[string]st
 
 		req, err := http.ReadRequest(reqReader)
 		if err != nil {
+			// 客户端握手阶段自行断开（探测、健康检查、半开连接）不算异常，
+			// 与 socks5 侧一致按 debug 记录，避免淹没有效告警。
 			if err != io.EOF {
-				Logger().Warnw("http read request failed", "error", err)
+				logHandshakeError("http read request failed", err)
 			}
 			return
 		}
