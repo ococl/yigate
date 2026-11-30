@@ -622,8 +622,14 @@ func (s *Server) Start() error {
 			"protocol", tlsProtocol, "tproxy", lc.TProxy.Enabled)
 	}
 
+	// 交给注册表的是副本：此后的热加载/回滚会写 s.listeners，
+	// 若共用同一个 map，本函数的遍历会与写入并发冲突。
+	installed := make(map[string]net.Listener, len(listeners))
+	for addr, ln := range listeners {
+		installed[addr] = ln
+	}
 	s.listenersMu.Lock()
-	s.listeners = listeners
+	s.listeners = installed
 	s.listenersMu.Unlock()
 
 	if err := s.watchConfig(); err != nil {
