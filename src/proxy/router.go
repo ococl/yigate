@@ -296,6 +296,11 @@ func ValidateRouteRuleStatic(rule RouteRule) error {
 			if normalizeDomainRuleValue(v) == "" {
 				return fmt.Errorf("invalid %s value %q", typ, v)
 			}
+			// 目前只支持前缀通配 `*.`/`+.`，其他位置的通配符会被当成普通字符，
+			// 结果静默不命中。显式拒绝，避免用户以为写了通配规则。
+			if strings.ContainsAny(strings.TrimPrefix(strings.TrimPrefix(v, "*."), "+."), "*") {
+				return fmt.Errorf("invalid %s value %q: only a leading *./+. wildcard is supported", typ, v)
+			}
 		}
 	case "geosite":
 		for _, v := range values {

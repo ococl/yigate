@@ -133,6 +133,17 @@ func TestValidateRouteRuleRejectsEmptyNormalizedValue(t *testing.T) {
 	}
 }
 
+func TestValidateRouteRuleRejectsNonLeadingWildcard(t *testing.T) {
+	for _, v := range []string{"foo*.example.com", "*", "a.*.b"} {
+		if err := ValidateRouteRuleStatic(RouteRule{Type: "domain", Values: []string{v}}); err == nil {
+			t.Fatalf("expected error for %q", v)
+		}
+	}
+	if err := ValidateRouteRuleStatic(RouteRule{Type: "domain", Values: []string{"*.example.com"}}); err != nil {
+		t.Fatalf("leading wildcard should be accepted: %v", err)
+	}
+}
+
 func TestGeositeCodesSkipDisabledRules(t *testing.T) {
 	codes := geositeCodes([]RouteRule{
 		{Type: "geosite", Values: []string{"CN"}, Disabled: true},
