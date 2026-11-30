@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 覆盖率门禁阈值由 70% 上调至 72%（实测 72.5%），四条引用处一并更新：
+  `.cnb.yml` 的 PR / Beta / 正式版单元测试任务与 `.github/workflows/ci.yml`，
+  `check-coverage.sh` 的默认值同步调整。此前 70% 的门槛对 72.5% 的实际水平留白过多，
+  新增未测试代码很难被发现。
+
 ## [0.8.0-beta5] - 2026-11-30
 
 ### Fixed

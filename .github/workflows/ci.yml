@@ -49,7 +49,7 @@ jobs:
         run: go test -coverprofile=coverage.out ./...
 
       - name: Coverage threshold
-        run: bash ../scripts/check-coverage.sh 70 coverage.out
+        run: bash ../scripts/check-coverage.sh 72 coverage.out
 
       - name: Race detector
         env:

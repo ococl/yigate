@@ -95,7 +95,7 @@ main:
               script: |
                 cd src && go vet ./...
                 go test -timeout 120s -coverprofile=coverage.out ./...
-                cd .. && bash scripts/check-coverage.sh 70 src/coverage.out
+                cd .. && bash scripts/check-coverage.sh 72 src/coverage.out
             cross-build:
               script: bash scripts/ci-build.sh "$BUILD_VERSION"
         # ---- 发布态产物：镜像、附件、GitHub 代码镜像并行 ----
@@ -164,7 +164,7 @@ main:
             unit-test:
               script: |
                 cd src && go test -timeout 120s -coverprofile=coverage.out ./...
-                cd .. && bash scripts/check-coverage.sh 70 src/coverage.out
+                cd .. && bash scripts/check-coverage.sh 72 src/coverage.out
             race:
               # 流水线级未设 CGO_ENABLED=0，但 -race 依赖 cgo，这里仍显式声明。
               script: cd src && CGO_ENABLED=1 go test -race -timeout 180s ./...
@@ -298,7 +298,7 @@ main:
               script: |
                 cd src
                 go test -timeout 120s -coverprofile=coverage.out ./...
-                cd .. && bash scripts/check-coverage.sh 70 src/coverage.out
+                cd .. && bash scripts/check-coverage.sh 72 src/coverage.out
                 # 流水线级 env 设置了 CGO_ENABLED=0，而 -race 依赖 cgo，必须显式覆盖。
                 cd src && CGO_ENABLED=1 go test -race -timeout 180s ./...
             cross-build:

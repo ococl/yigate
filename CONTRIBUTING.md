@@ -95,6 +95,7 @@ CNB 的各条流水线通过 `scripts/check-release-gates.sh`、`scripts/check-r
 | 门禁 | CNB PR | CNB Beta | CNB 正式 |
 | --- | --- | --- | --- |
 | `go vet` / `go test` / `-race` | 是 | 是 | 是 |
+| 覆盖率 ≥ 72%（`scripts/check-coverage.sh`） | 是 | 是 | 是 |
 | `gofmt`（`scripts/check-gofmt.sh`） | 是 | 否 | 是 |
 | `golangci-lint` / `govulncheck` | lint | 否（漏洞扫描由正式流水线承担） | 是 |
 | 前端 `type-check` / `npm audit` / `vitest` | 是 | 是 | 是 |

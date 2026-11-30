@@ -3,9 +3,9 @@ set -euo pipefail
 
 # check-coverage.sh — Go 测试覆盖率下限门禁。
 # 用法: check-coverage.sh [阈值百分比] [coverage.out 路径]
-# 当前基线约 71.7%，v1.0 目标是 80%（提升后再调高阈值）。
+# 当前实测约 72.5%，阈值取 72%；v1.0 目标是 80%（提升后再调高阈值）。
 
-THRESHOLD="${1:-70}"
+THRESHOLD="${1:-72}"
 PROFILE="${2:-src/coverage.out}"
 
 if [[ ! -f "${PROFILE}" ]]; then
