@@ -173,7 +173,7 @@ func dialTargetForRequest(target string, mgr *UpstreamManager, router *Router, s
 	if len(sourceIP) > 0 {
 		sip = sourceIP[0]
 	}
-	if router != nil && router.Socks5HEnabled() {
+	if router != nil && router.Socks5HApplies(router.Decide(target)) {
 		conn, err := router.DialSocks5H(target, mgr, sip)
 		if err == nil {
 			return conn, nil

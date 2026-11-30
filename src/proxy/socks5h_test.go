@@ -56,6 +56,90 @@ func TestDialSocks5HDisabled(t *testing.T) {
 	}
 }
 
+func TestSocks5HAppliesByDecision(t *testing.T) {
+	cases := []struct {
+		name     string
+		decision RouteDecision
+		mode     string
+		want     bool
+	}{
+		{"proxy", RouteDecision{Action: ActionProxy}, "", true},
+		{"proxy_first", RouteDecision{Action: ActionProxyFirst}, "", true},
+		{"proxy_first mode", RouteDecision{Action: ActionAuto}, "proxy_first", true},
+		{"direct", RouteDecision{Action: ActionDirect}, "", false},
+		{"direct_first", RouteDecision{Action: ActionDirectFirst}, "", false},
+		{"auto direct_first mode", RouteDecision{Action: ActionAuto}, "direct_first", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			router, err := NewRouter(RoutingConfig{
+				Final:           ActionAuto,
+				Auto:            AutoConfig{Mode: tc.mode},
+				Socks5HRedirect: Socks5HConfig{Enabled: true},
+			}, DNSConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 无可用上游时 Socks5HEnabled 为 false；注入可用性判定让测试只检验决策部分。
+			router.SetSocks5HAvailable(func([]string) bool { return true })
+			if got := router.Socks5HApplies(tc.decision); got != tc.want {
+				t.Fatalf("Socks5HApplies(%s, mode=%s) = %v, want %v", tc.decision.Action, tc.mode, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDirectRuleBypassesSocks5H 验证 direct 规则不会被 socks5h 抢先绕过：
+// 存在坏 socks5 上游时，direct 决策的目标仍应直连成功，而不是被 socks5h 抢走。
+func TestDirectRuleBypassesSocks5H(t *testing.T) {
+	mgr, err := NewUpstreamManager([]UpstreamConfig{{Name: "bad-socks", URL: "socks5://127.0.0.1:1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := startMockTarget(t)
+	router, err := NewRouter(RoutingConfig{
+		Final:           ActionDirect,
+		Socks5HRedirect: Socks5HConfig{Enabled: true, Upstreams: []string{"bad-socks"}},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if router.Socks5HApplies(router.Decide(origin)) {
+		t.Fatal("direct decision must not apply socks5h")
+	}
+	conn, err := dialTargetForRequest(origin, mgr, router)
+	if err != nil {
+		t.Fatalf("direct target should bypass bad socks5 upstream: %v", err)
+	}
+	conn.Close()
+}
+
+// TestProxyRuleAppliesSocks5H 验证 proxy 决策仍会启用 socks5h（不回归既有能力）。
+func TestProxyRuleAppliesSocks5H(t *testing.T) {
+	proxyAddr := startMockSocks5Proxy(t)
+	mgr, err := NewUpstreamManager([]UpstreamConfig{{Name: "socks", URL: "socks5://" + proxyAddr}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := startMockTarget(t)
+	router, err := NewRouter(RoutingConfig{
+		Final:           ActionProxy,
+		Socks5HRedirect: Socks5HConfig{Enabled: true, Upstreams: []string{"socks"}},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !router.Socks5HApplies(router.Decide(origin)) {
+		t.Fatal("proxy decision should apply socks5h")
+	}
+	conn, err := dialTargetForRequest(origin, mgr, router)
+	if err != nil {
+		t.Fatalf("proxy decision via socks5h failed: %v", err)
+	}
+	conn.Close()
+}
+
 // TestSocks5HNoUpstreamsFastReturn 验证无可用上游时立即返回错误，
 // 不经历超时等待（全局熔断器已移除，改由每上游健康状态管理）。
 func TestSocks5HNoUpstreamsFastReturn(t *testing.T) {

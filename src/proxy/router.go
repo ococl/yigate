@@ -449,6 +449,13 @@ func (r *Router) dialAuto(target string, mgr *UpstreamManager, upstreams []strin
 			}
 			r.cache.Delete(key)
 		case ActionProxy:
+			// direct_first 规则必须真实探测直连，不能复用缓存的代理结果；
+			// 否则即使此刻直连可用，规则要求直连时仍会走代理。
+			// 删除条目后继续走下面的直连优先探测（singleflight 会重新填充缓存）。
+			if mode != "proxy_first" {
+				r.cache.Delete(key)
+				break
+			}
 			conn, _, err := r.dialProxy(target, mgr, []string{entry.UpstreamName}, sourceIP)
 			if err == nil {
 				return conn, nil

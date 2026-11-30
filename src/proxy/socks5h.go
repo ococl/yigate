@@ -35,6 +35,28 @@ func (r *Router) Socks5HEnabled() bool {
 	return true
 }
 
+// Socks5HApplies 报告当前路由决策是否允许启用 socks5h 重定向。
+//
+// socks5h 把域名交给上游解析，本质上等价于走代理，因此只能在决策允许走代理时启用：
+//   - proxy / proxy_first：允许
+//   - auto：跟随全局 auto.mode，proxy_first 时允许
+//   - direct / direct_first / deny：禁止，避免绕过直连规则
+//
+// 入口必须先 Decide 再用本方法判断，确保 direct 规则不会被 socks5h 抢先绕过。
+func (r *Router) Socks5HApplies(decision RouteDecision) bool {
+	if !r.Socks5HEnabled() {
+		return false
+	}
+	switch decision.Action {
+	case ActionProxy, ActionProxyFirst:
+		return true
+	case ActionAuto:
+		return r.autoMode(decision) == "proxy_first"
+	default:
+		return false
+	}
+}
+
 func (r *Router) DialSocks5H(target string, mgr *UpstreamManager, sourceIP ...string) (net.Conn, error) {
 	if r == nil || !r.socks5h.Enabled {
 		return nil, fmt.Errorf("socks5h redirect is disabled")

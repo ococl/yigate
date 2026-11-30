@@ -57,7 +57,10 @@ func handleHTTPRequest(client net.Conn, req *http.Request, mgr *UpstreamManager,
 
 	var resp *http.Response
 	var err error
-	if router.Socks5HEnabled() {
+	// 必须先决策：socks5h 等价于走代理，只在决策允许走代理时启用，
+	// 否则会绕过 direct / direct_first 规则。
+	decision := router.Decide(targetHost(req))
+	if router.Socks5HApplies(decision) {
 		resp, err = requestViaSocks5H(req, mgr, router, resetBody)
 		if err == nil {
 			defer resp.Body.Close()
@@ -76,7 +79,6 @@ func handleHTTPRequest(client net.Conn, req *http.Request, mgr *UpstreamManager,
 			Logger().Warnw("socks5h request failed, fallback to routing", "error", err)
 		}
 	}
-	decision := router.Decide(targetHost(req))
 	switch decision.Action {
 	case ActionDirect:
 		resetBody()
@@ -165,7 +167,8 @@ func handleStreamedRequest(client net.Conn, req *http.Request, mgr *UpstreamMana
 	}
 	var resp *http.Response
 	var err error
-	if router.Socks5HEnabled() {
+	decision := router.Decide(targetHost(req))
+	if router.Socks5HApplies(decision) {
 		resp, err = requestViaSocks5H(req, mgr, router, func() {})
 		if err == nil {
 			defer resp.Body.Close()
@@ -185,7 +188,6 @@ func handleStreamedRequest(client net.Conn, req *http.Request, mgr *UpstreamMana
 		}
 	}
 
-	decision := router.Decide(targetHost(req))
 	switch decision.Action {
 	case ActionDirect:
 		resp, err = directRequest(req, router)
@@ -248,6 +250,12 @@ func requestAuto(req *http.Request, mgr *UpstreamManager, router *Router, decisi
 			}
 			router.cache.Delete(key)
 		case ActionProxy:
+			// direct_first 规则必须真实探测直连，不能复用缓存的代理结果，
+			// 否则规则要求直连时仍会走代理。删除后继续走下面的直连优先探测。
+			if router.autoMode(decision) != "proxy_first" {
+				router.cache.Delete(key)
+				break
+			}
 			resp, err := requestViaProxy(req, mgr, router, []string{entry.UpstreamName}, resetBody, sourceIP)
 			if err == nil {
 				return resp, nil

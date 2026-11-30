@@ -60,7 +60,7 @@ func HandleSOCKS5(client net.Conn, clientReader *bufio.Reader, users map[string]
 func handleSOCKS5Connect(client net.Conn, clientReader *bufio.Reader, target string, mgr *UpstreamManager, router *Router, access *AccessController, user string) {
 	sourceIP := clientSourceIP(client)
 	host, _, err := net.SplitHostPort(target)
-	if router != nil && router.Socks5HEnabled() && err == nil && net.ParseIP(host) != nil {
+	if router != nil && err == nil && net.ParseIP(host) != nil && router.Socks5HApplies(router.Decide(target)) {
 		Logger().Infow("socks5 ip target will be handled with sniff/rewrite", "target", target)
 		handleSOCKS5ConnectWithSniff(client, target, mgr, router, access, user, sourceIP)
 		return

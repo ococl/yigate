@@ -113,6 +113,38 @@ func TestRouterDialAutoDirectFirst(t *testing.T) {
 	conn2.Close()
 }
 
+// TestRouterDialAutoDirectFirstIgnoresCachedProxy 验证 direct_first 规则
+// 不会复用缓存中的 proxy 结果，而是重新探测并缓存直连。
+func TestRouterDialAutoDirectFirstIgnoresCachedProxy(t *testing.T) {
+	mgr, _ := NewUpstreamManager([]UpstreamConfig{})
+	router, err := NewRouter(RoutingConfig{
+		Final: ActionAuto,
+		Auto:  AutoConfig{Mode: "direct_first", DirectTimeout: Duration(500 * time.Millisecond), CacheTTL: Duration(time.Hour)},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target := startMockTarget(t)
+	key := routeCacheKey(target)
+	// 人为污染缓存：把本应直连的目标记为走代理。
+	router.cache.SetProxy(key, "stale-upstream", time.Hour)
+	if entry, ok := router.cache.Get(key); !ok || entry.Action != ActionProxy {
+		t.Fatal("failed to seed proxy cache")
+	}
+
+	conn, err := router.Dial(target, mgr)
+	if err != nil {
+		t.Fatalf("dial direct_first: %v", err)
+	}
+	conn.Close()
+
+	entry, ok := router.cache.Get(key)
+	if !ok || entry.Action != ActionDirect {
+		t.Fatalf("cache action = %+v (ok=%v), want direct after re-probe", entry, ok)
+	}
+}
+
 func TestRouterDialAutoProxyFirst(t *testing.T) {
 	proxyAddr := startMockHTTPProxy(t)
 	mgr, err := NewUpstreamManager([]UpstreamConfig{{Name: "http", URL: "http://" + proxyAddr}})
