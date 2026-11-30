@@ -49,7 +49,7 @@ func handleSOCKS5Bind(client net.Conn, target string, mgr *UpstreamManager, rout
 				// 级联中继一旦开始就可能已经向客户端回过第一次响应，此时再回退
 				// 本地 BIND 会重复回复，让客户端拿到两个不同的监听地址。
 				// 所以中继失败直接结束本次请求，由客户端重新发起。
-				if relayErr := relaySOCKS5Bind(client, upConn, listenAddr, user); relayErr != nil {
+				if relayErr := relaySOCKS5Bind(client, upConn, listenAddr, target, user); relayErr != nil {
 					Logger().Warnw("socks5 bind upstream relay failed", "error", relayErr)
 				}
 				return
@@ -62,7 +62,7 @@ func handleSOCKS5Bind(client net.Conn, target string, mgr *UpstreamManager, rout
 		upConn, listenAddr, _, err := mgr.DialSOCKS5Bind(target, nil)
 		if err == nil {
 			defer upConn.Close()
-			if relayErr := relaySOCKS5Bind(client, upConn, listenAddr, user); relayErr != nil {
+			if relayErr := relaySOCKS5Bind(client, upConn, listenAddr, target, user); relayErr != nil {
 				Logger().Warnw("socks5 bind upstream relay failed", "error", relayErr)
 			}
 			return
@@ -74,7 +74,8 @@ func handleSOCKS5Bind(client net.Conn, target string, mgr *UpstreamManager, rout
 }
 
 // relaySOCKS5Bind 将上游 SOCKS5 BIND 的两次回复中继给客户端，并转发后续数据。
-func relaySOCKS5Bind(client, upConn net.Conn, listenAddr string, user string) error {
+// target 用于流量审计键，缺省会让级联 BIND 的流量记到空目标桶。
+func relaySOCKS5Bind(client, upConn net.Conn, listenAddr, target, user string) error {
 	if !socks5ReplyWithAddr(client, 0x00, listenAddr) {
 		return errors.New("failed to send first bind reply to client")
 	}
@@ -110,7 +111,7 @@ func relaySOCKS5Bind(client, upConn net.Conn, listenAddr string, user string) er
 		return fmt.Errorf("set upstream deadline: %w", err)
 	}
 
-	Tunnel(client, nil, upConn, TrafficKey{User: user, Upstream: upstreamNameOf(upConn)}, getGlobalTrafficAccounter())
+	Tunnel(client, nil, upConn, newTrafficKey(user, upConn, target), getGlobalTrafficAccounter())
 	return nil
 }
 

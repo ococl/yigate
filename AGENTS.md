@@ -248,7 +248,7 @@ cd web && YIGATE_E2E_BIN="$PWD/../build/yigate-e2e" npm run test:e2e
 - `auto`：沿用全局 `routing.auto.mode` 的探测顺序，并缓存成功结果。
 - `deny`：拒绝该目标（`match` 类型不允许）。
 
-域名规则值与目标主机统一做 IDN 规范化：Unicode（`例子.中国`）与 punycode（`xn--fsqu00a.xn--fiqs8s`）视为同一域名，规则写哪一种都能命中请求的另一种形式。`domain_regex` 匹配的也是标准化后的 punycode 形式，写正则时需要按 punycode 书写。
+域名规则值与目标主机统一做 IDN 规范化：Unicode（`例子.中国`）与 punycode（`xn--fsqu00a.xn--fiqs8s`）视为同一域名，规则写哪一种都能命中请求的另一种形式。`domain_regex` 匹配的也是标准化后的 punycode 形式，因此正则必须按 punycode 书写，含非 ASCII 字符的模式在加载期即被拒绝（否则会静默永不命中）。DNS 解析入口和流量审计/配额键同样使用归一后的 punycode 主机，避免同一站点因写法不同被拆成两个配额桶。
 
 ## 管理接口
 

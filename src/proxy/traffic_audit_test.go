@@ -317,6 +317,37 @@ func TestTargetHostFromAddr(t *testing.T) {
 	}
 }
 
+// 审计键必须与路由匹配使用同一形状，否则同一站点以 Unicode 和 punycode
+// 两种写法出现时会拆成两个配额桶，配额被绕过。
+func TestTargetHostFromAddrNormalizesIDN(t *testing.T) {
+	const want = "xn--fsqu00a.xn--fiqs8s"
+	for _, in := range []string{
+		"例子.中国:443",
+		"例子.中国",
+		"XN--FSQU00A.XN--FIQS8S:443",
+		"xn--fsqu00a.xn--fiqs8s.",
+		"例子.中国.:443",
+	} {
+		if got := targetHostFromAddr(in); got != want {
+			t.Errorf("targetHostFromAddr(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestNewTrafficKeyNormalizesTarget(t *testing.T) {
+	unicodeKey := newTrafficKey("u", taggedTestConn("up1"), "例子.中国:443")
+	asciiKey := newTrafficKey("u", taggedTestConn("up1"), "xn--fsqu00a.xn--fiqs8s:443")
+	if unicodeKey != asciiKey {
+		t.Fatalf("traffic keys differ: %+v vs %+v", unicodeKey, asciiKey)
+	}
+	if unicodeKey.Target != "xn--fsqu00a.xn--fiqs8s" {
+		t.Fatalf("target = %q, want punycode", unicodeKey.Target)
+	}
+	if unicodeKey.Upstream != "up1" {
+		t.Fatalf("upstream = %q, want up1", unicodeKey.Upstream)
+	}
+}
+
 func TestTrafficAccounterPrometheusMetrics(t *testing.T) {
 	// Reset registry for clean test
 	registry.mu.Lock()

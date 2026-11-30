@@ -131,7 +131,7 @@ func recordHTTPTraffic(user string, req *http.Request, resp *http.Response, reqB
 	if reqBytes < 0 {
 		reqBytes = 0
 	}
-	key := TrafficKey{User: user, Upstream: upstream, Target: targetHost(req)}
+	key := TrafficKey{User: user, Upstream: upstream, Target: targetHostFromAddr(targetHost(req))}
 	if err := accounter.Record(key, reqBytes, bytesOut); err != nil {
 		Logger().Warnw("traffic quota exceeded", "user", user, "upstream", upstream, "target", key.Target, "error", err)
 	}

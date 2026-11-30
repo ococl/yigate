@@ -311,6 +311,11 @@ func ValidateRouteRuleStatic(rule RouteRule) error {
 	case "match":
 	case "domain_regex":
 		for _, v := range values {
+			// 正则在规范化后的 punycode 主机上匹配；含非 ASCII 字符的模式
+			// （如直接写 `^例子\.中国$`）永远不命中，属于静默失效，加载期拒绝。
+			if hasNonASCII(v) {
+				return fmt.Errorf("invalid domain_regex %q: host names are matched in punycode form, write the pattern in punycode (e.g. xn--fsqu00a)", v)
+			}
 			if _, err := regexp.Compile(regexForHost(v)); err != nil {
 				return fmt.Errorf("invalid domain_regex %q: %w", v, err)
 			}
@@ -381,6 +386,10 @@ func compileRouteRule(rule RouteRule) (compiledRouteRule, error) {
 			v = strings.TrimSpace(v)
 			if v == "" {
 				continue
+			}
+			// 匹配输入是 punycode 主机名；含非 ASCII 的正则永远不命中，直接报错。
+			if hasNonASCII(v) {
+				return compiledRouteRule{}, fmt.Errorf("domain_regex %q must be written in punycode", v)
 			}
 			re, err := regexp.Compile(regexForHost(v))
 			if err != nil {

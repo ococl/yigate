@@ -65,6 +65,24 @@ func hasNonASCII(s string) bool {
 	return false
 }
 
+// normalizeDomainHost 把任意形式的主机名（可带端口、可带括号、可为 Unicode）
+// 归一到小写 punycode 形式。字面 IP 只做小写化，不做 IDN 转换。
+func normalizeDomainHost(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return ""
+	}
+	host = strings.TrimSuffix(host, ".")
+	if ip := net.ParseIP(host); ip != nil {
+		return strings.ToLower(host)
+	}
+	return strings.TrimSuffix(toASCIIHost(host), ".")
+}
+
 // normalizeTargetAddr 把 host:port 目标中的主机名转成 ASCII（punycode）形式。
 //
 // 拨号与协议编码（HTTP CONNECT 的请求行、SOCKS5 的域名 ATYP）都要求 ASCII：

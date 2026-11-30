@@ -586,7 +586,7 @@ func TestRelaySOCKS5BindSecondReplyTimeout(t *testing.T) {
 	}()
 
 	start := time.Now()
-	err := relaySOCKS5Bind(clientSide, upConn, "127.0.0.1:1080", "u")
+	err := relaySOCKS5Bind(clientSide, upConn, "127.0.0.1:1080", "127.0.0.1:22", "u")
 	if err == nil {
 		t.Fatal("expected error when upstream never sends the second reply")
 	}

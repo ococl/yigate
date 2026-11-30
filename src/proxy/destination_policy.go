@@ -334,7 +334,11 @@ func deniedErr(format string, args ...interface{}) error {
 
 // lookupIPAddr 使用路由器关联的 DNS 解析器解析域名。
 // 若解析器为 nil 则回退到系统默认解析器。
+//
+// 解析前统一转 ASCII：DNS 查询只接受 punycode，Unicode 主机名直接下发会
+// 得到 "no such host"，导致本可解析的目标在解析阶段就失败。
 func (r *Router) lookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	host = normalizeDomainHost(host)
 	if r != nil && r.resolver != nil {
 		return r.resolver.LookupIPAddr(ctx, host)
 	}

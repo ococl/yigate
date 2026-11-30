@@ -572,11 +572,13 @@ func getGlobalTrafficAccounter() *TrafficAccounter {
 	return globalTrafficAccounter.Load()
 }
 
-// targetHostFromAddr 从 host:port 地址中提取域名部分用于流量统计。
+// targetHostFromAddr 从 host:port 地址中提取域名部分用于流量统计，
+// 并归一成 punycode 形式。同一站点若一次以 Unicode、一次以 punycode
+// 出现，未归一会拆成两个审计与配额桶。
 func targetHostFromAddr(addr string) string {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return addr
+		return normalizeDomainHost(addr)
 	}
-	return host
+	return normalizeDomainHost(host)
 }

@@ -153,3 +153,25 @@ func TestTargetForLog(t *testing.T) {
 		t.Errorf("targetForLog ip = %q", got)
 	}
 }
+
+// DNS 解析入口必须把 Unicode/带端口的主机名归一成 punycode，
+// 否则解析器收到 Unicode 会直接返回 "no such host"。
+func TestNormalizeDomainHost(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"例子.中国", "xn--fsqu00a.xn--fiqs8s"},
+		{"例子.中国:443", "xn--fsqu00a.xn--fiqs8s"},
+		{"xn--fsqu00a.xn--fiqs8s.:80", "xn--fsqu00a.xn--fiqs8s"},
+		{"[::1]", "::1"},
+		{"127.0.0.1", "127.0.0.1"},
+		{"Example.COM", "example.com"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := normalizeDomainHost(tc.in); got != tc.want {
+			t.Errorf("normalizeDomainHost(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

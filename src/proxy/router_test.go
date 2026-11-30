@@ -144,6 +144,25 @@ func TestValidateRouteRuleRejectsNonLeadingWildcard(t *testing.T) {
 	}
 }
 
+// 主机名按 punycode 匹配，含非 ASCII 的 domain_regex 永远不会命中，
+// 必须在加载期显式拒绝，而不是保存成功却静默失效。
+func TestValidateRouteRuleRejectsNonASCIIDomainRegex(t *testing.T) {
+	for _, v := range []string{`^例子\.中国$`, `\.中国`} {
+		if err := ValidateRouteRuleStatic(RouteRule{Type: "domain_regex", Values: []string{v}}); err == nil {
+			t.Fatalf("non-ASCII domain_regex %q should be rejected", v)
+		}
+	}
+	for _, v := range []string{`^xn--fsqu00a\.xn--fiqs8s$`, `(?i)^api\..*\.com$`, `\.example\.com$`} {
+		if err := ValidateRouteRuleStatic(RouteRule{Type: "domain_regex", Values: []string{v}}); err != nil {
+			t.Fatalf("ASCII regex %q should be accepted: %v", v, err)
+		}
+	}
+	// 绕过静态校验直接编译时同样要报错，避免只在一处把关。
+	if _, err := compileRouteRule(RouteRule{Type: "domain_regex", Values: []string{`^例子\.中国$`}}); err == nil {
+		t.Fatal("compileRouteRule should reject non-ASCII regex")
+	}
+}
+
 func TestGeositeCodesSkipDisabledRules(t *testing.T) {
 	codes := geositeCodes([]RouteRule{
 		{Type: "geosite", Values: []string{"CN"}, Disabled: true},
