@@ -12,6 +12,9 @@ func (u *Upstream) Dial(target string) (net.Conn, error) {
 	if u == nil {
 		return nil, errors.New("nil upstream")
 	}
+	// 目标主机统一转 ASCII：HTTP CONNECT 请求行与 SOCKS5 域名 ATYP 都只接受
+	// punycode，直连上游链路里出现 Unicode 域名会导致解析失败。
+	target = normalizeTargetAddr(target)
 	var conn net.Conn
 	var err error
 	switch u.primaryProxyType() {
@@ -123,7 +126,8 @@ func (u *Upstream) DialSOCKS5H(target string) (net.Conn, error) {
 	if !u.isSocks5() {
 		return nil, fmt.Errorf("upstream %q is not socks5", u.Name)
 	}
-	conn, err := u.dialSOCKS5(target)
+	// 域名 ATYP 只接受 ASCII：Unicode 域名交给上游解析同样会失败。
+	conn, err := u.dialSOCKS5(normalizeTargetAddr(target))
 	if err != nil {
 		return nil, err
 	}

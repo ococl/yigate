@@ -710,10 +710,15 @@ func routeCacheKeyFor(target, mode, sourceIP string, upstreams []string) string 
 	return base + "|" + mode + "|" + sourceIP + "|" + strings.Join(names, ",")
 }
 
-// normalizeHost 统一 host 的可比较形式：去括号/空白、转小写并去掉 DNS 尾点。
+// normalizeHost 统一 host 的可比较形式：去括号/空白、转小写、转 punycode 并去掉 DNS 尾点。
+// IDN 必须与 punycode 双向归一，否则规则里写 Unicode、客户端请求 punycode（或反之）会静默不命中。
 func normalizeHost(host string) string {
-	host = strings.Trim(strings.ToLower(host), "[] ")
-	return strings.TrimSuffix(host, ".")
+	host = strings.Trim(strings.TrimSpace(host), "[] ")
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || net.ParseIP(host) != nil {
+		return strings.ToLower(host)
+	}
+	return strings.TrimSuffix(toASCIIHost(strings.ToLower(host)), ".")
 }
 
 func normalizeTargetHost(target string) string {
@@ -784,12 +789,17 @@ func normalizeIPPrecedence(v string) string {
 }
 
 func normalizeDomainRuleValue(v string) string {
-	v = strings.ToLower(strings.TrimSpace(v))
+	v = strings.TrimSpace(v)
 	v = strings.TrimPrefix(v, "*.")
 	v = strings.TrimPrefix(v, "+.")
 	v = strings.TrimPrefix(v, ".")
 	v = strings.TrimSuffix(v, ".")
-	return v
+	if v == "" {
+		return ""
+	}
+	// 规则可能写成 Unicode（例子.中国）或 punycode（xn--fsqu00a.xn--fiqs8s），
+	// 统一成 punycode 才能与 normalizeHost 后的目标主机比较。
+	return normalizeHost(v)
 }
 
 // regexForHost 让 domain_regex 默认大小写不敏感。

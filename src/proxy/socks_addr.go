@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 )
 
 func socks5AddressBytes(host string) ([]byte, error) {
-	if ip := net.ParseIP(host); ip != nil {
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
 		if ipv4 := ip.To4(); ipv4 != nil {
 			return append([]byte{0x01}, ipv4...), nil
 		}
@@ -16,6 +17,8 @@ func socks5AddressBytes(host string) ([]byte, error) {
 			return append([]byte{0x04}, ipv6...), nil
 		}
 	}
+	// 域名 ATYP 只接受 ASCII：Unicode 域名须先转 punycode，否则对端无法解析。
+	host = strings.TrimSuffix(toASCIIHost(host), ".")
 	if len(host) == 0 || len(host) > 255 {
 		return nil, fmt.Errorf("invalid socks5 domain length %d", len(host))
 	}

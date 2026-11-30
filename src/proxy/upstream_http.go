@@ -13,6 +13,8 @@ import (
 
 // dialHTTP 通过 HTTP/HTTPS 代理的 CONNECT 建立隧道
 func (u *Upstream) dialHTTP(target string) (net.Conn, error) {
+	// CONNECT 请求行只接受 ASCII 主机名，Unicode 域名会被上游判为非法请求。
+	target = normalizeTargetAddr(target)
 	conn, err := dialProxyConnWith(u, u.urlForType(u.primaryProxyType()), ProxyDialTimeout())
 	if err != nil {
 		return nil, err

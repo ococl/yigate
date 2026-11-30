@@ -95,7 +95,7 @@ func handleHTTPRequest(client net.Conn, req *http.Request, mgr *UpstreamManager,
 		resp, err = requestAuto(req, mgr, router, decision, resetBody, sourceIP)
 	}
 	if err != nil {
-		Logger().Warnw("forward request failed", "target", targetHost(req), "error", err)
+		Logger().Warnw("forward request failed", "target", targetForLog(targetHost(req)), "error", err)
 		status := HTTPStatusFromError(err)
 		writeResponse(client, fmt.Sprintf("HTTP/1.1 %d %s\r\n\r\n", status, HTTPStatusText(status)))
 		return false
@@ -222,7 +222,7 @@ func handleStreamedRequest(client net.Conn, req *http.Request, mgr *UpstreamMana
 		}
 	}
 	if err != nil {
-		Logger().Warnw("forward streamed request failed", "target", targetHost(req), "error", err)
+		Logger().Warnw("forward streamed request failed", "target", targetForLog(targetHost(req)), "error", err)
 		status := HTTPStatusFromError(err)
 		writeResponse(client, fmt.Sprintf("HTTP/1.1 %d %s\r\n\r\n", status, HTTPStatusText(status)))
 		return false
@@ -369,7 +369,7 @@ func requestViaProxy(req *http.Request, mgr *UpstreamManager, router *Router, ke
 			return resp, nil
 		}
 		lastErr = err
-		Logger().Warnw("forward via upstream failed", "upstream", up.Name, "target", targetHost(req), "error", err)
+		Logger().Warnw("forward via upstream failed", "upstream", up.Name, "target", targetForLog(targetHost(req)), "error", err)
 		if IsNodeFailure(err) {
 			mgr.markPassiveFailure(up)
 		}
