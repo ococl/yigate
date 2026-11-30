@@ -83,6 +83,66 @@ func TestCompileRouteRuleErrors(t *testing.T) {
 	}
 }
 
+func TestRouterDecideDomainWildcard(t *testing.T) {
+	r, err := NewRouter(RoutingConfig{
+		Final: ActionDirect,
+		Rules: []RouteRule{
+			{Type: "domain", Values: []string{"*.example.com", "exact.example.org"}, Action: ActionProxy},
+		},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"example.com:443", "www.example.com:443", "a.b.example.com:443", "EXACT.Example.ORG.:80"} {
+		if got := r.Decide(target); got.Action != ActionProxy {
+			t.Fatalf("%q action = %q, want proxy", target, got.Action)
+		}
+	}
+	// 无通配前缀的 domain 值仍然是精确匹配，不能顺带命中外层子域。
+	for _, target := range []string{"notexample.com:443", "example.com.evil.test:443"} {
+		if got := r.Decide(target); got.Action != ActionDirect {
+			t.Fatalf("%q action = %q, want direct", target, got.Action)
+		}
+	}
+}
+
+func TestRouterDomainRegexIsCaseInsensitive(t *testing.T) {
+	r, err := NewRouter(RoutingConfig{
+		Final: ActionDirect,
+		Rules: []RouteRule{
+			{Type: "domain_regex", Values: []string{`^API\.Example\.COM$`}, Action: ActionProxy},
+		},
+	}, DNSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Decide("api.example.com:443"); got.Action != ActionProxy {
+		t.Fatalf("action = %q, want proxy", got.Action)
+	}
+}
+
+func TestValidateRouteRuleRejectsEmptyNormalizedValue(t *testing.T) {
+	for _, rule := range []RouteRule{
+		{Type: "domain", Values: []string{"*."}},
+		{Type: "domain_suffix", Values: []string{" . "}},
+		{Type: "geosite", Values: []string{" geosite: "}},
+	} {
+		if err := ValidateRouteRuleStatic(rule); err == nil {
+			t.Fatalf("expected error for %+v", rule)
+		}
+	}
+}
+
+func TestGeositeCodesSkipDisabledRules(t *testing.T) {
+	codes := geositeCodes([]RouteRule{
+		{Type: "geosite", Values: []string{"CN"}, Disabled: true},
+		{Type: "geosite", Values: []string{"GEOLOCATION-!CN"}},
+	})
+	if len(codes) != 1 || codes[0] != "GEOLOCATION-!CN" {
+		t.Fatalf("codes = %v", codes)
+	}
+}
+
 func TestNormalizeHelpers(t *testing.T) {
 	if normalizeRuleType("domain-keyword") != "domain_keyword" {
 		t.Fatal("normalizeRuleType failed")

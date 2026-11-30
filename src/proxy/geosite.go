@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -21,13 +22,27 @@ type DomainSet struct {
 }
 
 func LoadGeoSiteDat(path string, codes []string) (*GeoSiteMatcher, error) {
+	matcher, missing, err := LoadGeoSiteDatPartial(path, codes)
+	if err != nil {
+		return nil, err
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("geosite code %q not found in %s", missing[0], path)
+	}
+	return matcher, nil
+}
+
+// LoadGeoSiteDatPartial 与 LoadGeoSiteDat 相同，但数据文件里不存在的 code 只作为
+// missing 返回而不报错。路由层据此只让单条规则失效，避免一个拼错/过期的 code
+// 连带停掉所有正常 geosite 规则。
+func LoadGeoSiteDatPartial(path string, codes []string) (*GeoSiteMatcher, []string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read geosite dat %q: %w", path, err)
+		return nil, nil, fmt.Errorf("read geosite dat %q: %w", path, err)
 	}
 	list, err := parseGeoSiteList(data)
 	if err != nil {
-		return nil, fmt.Errorf("parse geosite dat %q: %w", path, err)
+		return nil, nil, fmt.Errorf("parse geosite dat %q: %w", path, err)
 	}
 
 	wanted := make(map[string]struct{})
@@ -52,12 +67,15 @@ func LoadGeoSiteDat(path string, codes []string) (*GeoSiteMatcher, error) {
 		}
 		matcher.sets[code] = set
 	}
+	// 缺失的 code 按字典序返回，便于日志与测试稳定比较。
+	missing := make([]string, 0)
 	for code := range wanted {
 		if _, ok := matcher.sets[code]; !ok {
-			return nil, fmt.Errorf("geosite code %q not found in %s", code, path)
+			missing = append(missing, code)
 		}
 	}
-	return matcher, nil
+	sort.Strings(missing)
+	return matcher, missing, nil
 }
 
 func (m *GeoSiteMatcher) Match(code, host string) bool {

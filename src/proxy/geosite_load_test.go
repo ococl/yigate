@@ -77,6 +77,20 @@ func TestLoadGeoSiteDatCodeNotFound(t *testing.T) {
 	}
 }
 
+func TestLoadGeoSiteDatPartialKeepsFoundCodes(t *testing.T) {
+	path := buildMinimalGeoSiteDat(t)
+	m, missing, err := LoadGeoSiteDatPartial(path, []string{"CN", "NOT-EXIST"})
+	if err != nil {
+		t.Fatalf("LoadGeoSiteDatPartial: %v", err)
+	}
+	if len(missing) != 1 || missing[0] != "NOT-EXIST" {
+		t.Fatalf("missing = %v", missing)
+	}
+	if !m.Match("CN", "sub.example.com") {
+		t.Fatal("expected CN still matchable when another code is missing")
+	}
+}
+
 func TestLoadGeoSiteDatAllCodes(t *testing.T) {
 	path := buildMinimalGeoSiteDat(t)
 	m, err := LoadGeoSiteDat(path, nil)

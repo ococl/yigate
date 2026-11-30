@@ -230,12 +230,12 @@ cd web && YIGATE_E2E_BIN="$PWD/../build/yigate-e2e" npm run test:e2e
 
 支持的规则类型：
 
-- `domain`
+- `domain`（精确匹配；`*.example.com` / `+.example.com` 表示该域及其子域）
 - `domain_suffix`
 - `domain_keyword`
-- `domain_regex`
+- `domain_regex`（默认大小写不敏感，可用 `(?-i)` 关闭）
 - `ip_cidr`（支持 IPv4 和 IPv6 CIDR）
-- `geosite`
+- `geosite`（单个 code 不存在时只忽略该规则，不影响其它 geosite 规则）
 - `match`
 
 支持的动作：

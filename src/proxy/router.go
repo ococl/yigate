@@ -158,11 +158,13 @@ type autoRuntimeConfig struct {
 }
 
 type compiledRouteRule struct {
-	typ      string
-	values   []string
-	regexps  []*regexp.Regexp
-	cidrs    []*net.IPNet
-	decision RouteDecision
+	typ string
+	// values 为精确匹配值；wildcards 存放 domain 类型里 `*.foo.com` 这类后缀匹配值。
+	values    []string
+	wildcards []string
+	regexps   []*regexp.Regexp
+	cidrs     []*net.IPNet
+	decision  RouteDecision
 }
 
 func ResolveRoutingPaths(cfg *RoutingConfig, baseDir string) {
@@ -203,10 +205,17 @@ func NewRouter(cfg RoutingConfig, dnsCfg DNSConfig) (*Router, error) {
 			Logger().Warnw("routing.geosite.path is empty but geosite rules are used, geosite matching disabled")
 		} else {
 			var err error
-			matcher, err = LoadGeoSiteDat(cfg.GeoSite.Path, codes)
+			var missing []string
+			matcher, missing, err = LoadGeoSiteDatPartial(cfg.GeoSite.Path, codes)
 			if err != nil {
+				matcher = nil
 				Logger().Warnw("load geosite dat failed, geosite matching disabled until file is available",
 					"path", cfg.GeoSite.Path, "error", err)
+			}
+			// 单个 code 缺失只影响引用它的规则；其余 geosite 规则继续按数据匹配。
+			for _, code := range missing {
+				Logger().Warnw("geosite code not found in dat, rule ignored",
+					"code", code, "path", cfg.GeoSite.Path)
 			}
 		}
 	}
@@ -280,10 +289,24 @@ func ValidateRouteRuleStatic(rule RouteRule) error {
 		return fmt.Errorf("rule type %q requires at least one value", typ)
 	}
 	switch typ {
-	case "domain", "domain_suffix", "domain_keyword", "geosite", "match":
+	case "domain", "domain_suffix", "domain_keyword":
+		// 规范化后为空的写法（如 `"*."`、`"."`）会让规则编译成空值集合、
+		// 保存成功却永不命中；在写入/加载时直接拒绝。
+		for _, v := range values {
+			if normalizeDomainRuleValue(v) == "" {
+				return fmt.Errorf("invalid %s value %q", typ, v)
+			}
+		}
+	case "geosite":
+		for _, v := range values {
+			if normalizeGeoSiteCode(v) == "" {
+				return fmt.Errorf("invalid geosite value %q", v)
+			}
+		}
+	case "match":
 	case "domain_regex":
 		for _, v := range values {
-			if _, err := regexp.Compile(v); err != nil {
+			if _, err := regexp.Compile(regexForHost(v)); err != nil {
 				return fmt.Errorf("invalid domain_regex %q: %w", v, err)
 			}
 		}
@@ -318,7 +341,23 @@ func compileRouteRule(rule RouteRule) (compiledRouteRule, error) {
 	}
 
 	switch typ {
-	case "domain", "domain_suffix", "domain_keyword":
+	case "domain":
+		// `*.example.com` / `+.example.com` 在用户配置和文档里表示“该域及其子域”，
+		// 编译到后缀分支；普通值保持精确匹配，避免 domain 语义被整体放宽。
+		for _, v := range rule.Values {
+			raw := strings.TrimSpace(strings.ToLower(v))
+			wildcard := strings.HasPrefix(raw, "*.") || strings.HasPrefix(raw, "+.") || strings.HasPrefix(raw, ".")
+			v = normalizeDomainRuleValue(v)
+			if v == "" {
+				continue
+			}
+			if wildcard {
+				compiled.wildcards = append(compiled.wildcards, v)
+				continue
+			}
+			compiled.values = append(compiled.values, v)
+		}
+	case "domain_suffix", "domain_keyword":
 		for _, v := range rule.Values {
 			v = normalizeDomainRuleValue(v)
 			if v != "" {
@@ -338,7 +377,7 @@ func compileRouteRule(rule RouteRule) (compiledRouteRule, error) {
 			if v == "" {
 				continue
 			}
-			re, err := regexp.Compile(v)
+			re, err := regexp.Compile(regexForHost(v))
 			if err != nil {
 				return compiledRouteRule{}, fmt.Errorf("compile regex %q: %w", v, err)
 			}
@@ -599,6 +638,11 @@ func (rule compiledRouteRule) match(host string, ip net.IP, matcher *GeoSiteMatc
 				return true
 			}
 		}
+		for _, value := range rule.wildcards {
+			if domainSuffixMatch(host, value) {
+				return true
+			}
+		}
 	case "domain_suffix":
 		for _, value := range rule.values {
 			if domainSuffixMatch(host, value) {
@@ -743,6 +787,16 @@ func normalizeDomainRuleValue(v string) string {
 	return v
 }
 
+// regexForHost 让 domain_regex 默认大小写不敏感。
+// 匹配输入始终是规范化后的小写 host，若沿用用户原始的大小写，
+// 写成 `^API\.example\.com$` 的规则会静默失效。用户仍可用 `(?-i)` 显式关闭。
+func regexForHost(pattern string) string {
+	if strings.HasPrefix(pattern, "(?i)") {
+		return pattern
+	}
+	return "(?i)" + pattern
+}
+
 func normalizeGeoSiteCode(v string) string {
 	v = strings.ToUpper(strings.TrimSpace(v))
 	v = strings.TrimPrefix(v, "GEOSITE:")
@@ -768,6 +822,9 @@ func geositeCodes(rules []RouteRule) []string {
 	seen := make(map[string]struct{})
 	var codes []string
 	for _, rule := range rules {
+		if rule.Disabled {
+			continue
+		}
 		if normalizeRuleType(rule.Type) != "geosite" {
 			continue
 		}
