@@ -1,5 +1,5 @@
 # 前端构建阶段
-FROM node:26.13.0-alpine AS webui
+FROM node:26.13.1-alpine AS webui
 WORKDIR /webui
 COPY web/ ./web/
 RUN cd web && npm ci && npm run build && node scripts/embed-dist.mjs dist /webui/webui_dist
