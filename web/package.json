@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@antdv-next/auto-import-resolver": "^1.2.0",
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "@vitejs/plugin-vue": "^6.0.11",
     "jsdom": "^31.0.1",
