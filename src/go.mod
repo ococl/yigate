@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	gitee.com/Trisia/gotlcp v1.6.3
-	github.com/emmansun/gmsm v0.45.4
+	github.com/emmansun/gmsm v0.45.5
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/kardianos/service v1.3.0
 	go.uber.org/zap v1.28.0
