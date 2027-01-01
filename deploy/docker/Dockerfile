@@ -5,7 +5,7 @@ COPY web/ ./web/
 RUN cd web && npm ci && npm run build && node scripts/embed-dist.mjs dist /webui/webui_dist
 
 # 构建阶段
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 WORKDIR /build
 
 ARG VERSION=dev
