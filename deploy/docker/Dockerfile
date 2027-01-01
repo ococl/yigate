@@ -30,7 +30,7 @@ RUN cd src && CGO_ENABLED=0 GOOS=linux GOPROXY=https://goproxy.cn,direct \
 # 预构建阶段：CI 的 build 阶段已经产出带版本信息的 linux/amd64 二进制（前端已嵌入），
 # 这里只装运行镜像，跳过上面的 npm ci 与 go build，避免同一份产物编两遍。
 # 仅流水线使用（docker build --target prebuilt），默认构建路径不受影响。
-FROM alpine:3.24.4 AS prebuilt
+FROM alpine:3.25.1 AS prebuilt
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
@@ -55,7 +55,7 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s \
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 # 运行阶段
-FROM alpine:3.24.4
+FROM alpine:3.25.1
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
